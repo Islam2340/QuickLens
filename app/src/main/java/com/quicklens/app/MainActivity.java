@@ -19,11 +19,15 @@ import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.SeekBar;
 import android.widget.TextView;
+import android.widget.Toast;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.widget.CompoundButtonCompat;
+import com.google.mlkit.nl.translate.TranslateLanguage;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 public class MainActivity extends AppCompatActivity {
 
@@ -33,6 +37,10 @@ public class MainActivity extends AppCompatActivity {
     private static final int STROKE_CYAN = Color.parseColor("#554FC3F7");
     private static final int TEXT_PRIMARY = Color.parseColor("#F1F5F9");
     private static final int TEXT_SECONDARY = Color.parseColor("#94A3B8");
+
+    private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private Button btnEnModel;
+    private Button btnZhModel;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -61,7 +69,7 @@ public class MainActivity extends AppCompatActivity {
         root.addView(title);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("Настройки вызова, нижних зон и быстрого запуска");
+        subtitle.setText("Настройки вызова, офлайн-перевода и нижних зон");
         subtitle.setTextSize(14);
         subtitle.setTextColor(TEXT_SECONDARY);
         subtitle.setPadding(0, (int) (4 * d), 0, (int) (20 * d));
@@ -83,7 +91,23 @@ public class MainActivity extends AppCompatActivity {
         btnAcc.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
         root.addView(btnAcc);
 
-        // Карточка 1: Способы вызова QuickLens
+        // Карточка 1: Офлайн-переводчик (Английский и Китайский)
+        LinearLayout cardOffline = makeCard(d);
+        cardOffline.addView(makeSectionTitle("Офлайн-перевод на русский", d));
+        cardOffline.addView(makeSubHint("Скачайте словари (~30 МБ), чтобы перевод работал мгновенно и без интернета", d));
+
+        btnEnModel = makeActionPill("Английский → Русский: проверка...", d);
+        btnEnModel.setOnClickListener(v -> handleOfflineModelClick(TranslateLanguage.ENGLISH, "Английский", btnEnModel));
+        cardOffline.addView(btnEnModel);
+
+        btnZhModel = makeActionPill("Китайский → Русский: проверка...", d);
+        btnZhModel.setOnClickListener(v -> handleOfflineModelClick(TranslateLanguage.CHINESE, "Китайский", btnZhModel));
+        cardOffline.addView(btnZhModel);
+
+        root.addView(cardOffline);
+        refreshOfflineModelButtons();
+
+        // Карточка 2: Способы вызова QuickLens
         LinearLayout cardTriggers = makeCard(d);
         cardTriggers.addView(makeSectionTitle("Способы вызова QuickLens", d));
         cardTriggers.addView(makeSubHint("Можно включить сразу несколько вариантов", d));
@@ -93,7 +117,7 @@ public class MainActivity extends AppCompatActivity {
         cardTriggers.addView(makeCheck("Одновременно Громкость + и –", Prefs.isVolBoth(this), (b) -> saveBool(Prefs.KEY_VOL_BOTH, b), d));
         root.addView(cardTriggers);
 
-        // Карточка 2: Центральная зона
+        // Карточка 3: Центральная зона
         LinearLayout cardZone = makeCard(d);
         cardZone.addView(makeSectionTitle("Центральная зона (голубая)", d));
         addSizeSliders(cardZone, Prefs.getZoneWidthDp(this), Prefs.getZoneHeightDp(this),
@@ -103,7 +127,7 @@ public class MainActivity extends AppCompatActivity {
         cardZone.addView(cbVisible);
         root.addView(cardZone);
 
-        // Карточка 3: Левая нижняя зона
+        // Карточка 4: Левая нижняя зона
         root.addView(makeCornerZoneCard(
                 "Левая нижняя зона (зелёная)",
                 Prefs.isLeftEnabled(this), Prefs.KEY_LEFT_ENABLED,
@@ -113,7 +137,7 @@ public class MainActivity extends AppCompatActivity {
                 d
         ));
 
-        // Карточка 4: Правая нижняя зона
+        // Карточка 5: Правая нижняя зона
         root.addView(makeCornerZoneCard(
                 "Правая нижняя зона (оранжевая)",
                 Prefs.isRightEnabled(this), Prefs.KEY_RIGHT_ENABLED,
@@ -128,10 +152,62 @@ public class MainActivity extends AppCompatActivity {
         note.setTextColor(TEXT_SECONDARY);
         note.setGravity(Gravity.CENTER);
         note.setPadding(0, (int) (8 * d), 0, 0);
-        note.setText("Все настройки сохраняются при обновлениях и перезагрузке.");
+        note.setText("Удержание на кнопке «ПЕРЕВОД» открывает выбор языка (по умолчанию Авто).");
         root.addView(note);
 
         setContentView(scroll);
+    }
+
+    private void refreshOfflineModelButtons() {
+        executor.execute(() -> {
+            boolean enReady = TranslationHelper.isOfflineModelReady(TranslateLanguage.ENGLISH);
+            boolean zhReady = TranslationHelper.isOfflineModelReady(TranslateLanguage.CHINESE);
+            runOnUiThread(() -> {
+                btnEnModel.setText(enReady ? "Английский: Скачан ✓ (нажмите, чтобы удалить)" : "Скачать Английский (офлайн)");
+                btnZhModel.setText(zhReady ? "Китайский: Скачан ✓ (нажмите, чтобы удалить)" : "Скачать Китайский (офлайн)");
+            });
+        });
+    }
+
+    private void handleOfflineModelClick(String mlKitLang, String title, Button btn) {
+        btn.setEnabled(false);
+        executor.execute(() -> {
+            boolean ready = TranslationHelper.isOfflineModelReady(mlKitLang);
+            runOnUiThread(() -> {
+                if (ready) {
+                    btn.setText(title + ": удаление...");
+                    TranslationHelper.deleteOfflineModel(mlKitLang, (ok, msg) -> {
+                        btn.setEnabled(true);
+                        Toast.makeText(this, ok ? title + " удалён" : "Ошибка: " + msg, Toast.LENGTH_SHORT).show();
+                        refreshOfflineModelButtons();
+                    });
+                } else {
+                    btn.setText(title + ": скачивание...");
+                    TranslationHelper.downloadOfflineModel(mlKitLang, (ok, msg) -> {
+                        btn.setEnabled(true);
+                        Toast.makeText(this, ok ? title + " готов к офлайн-переводу!" : "Ошибка загрузки: " + msg, Toast.LENGTH_LONG).show();
+                        refreshOfflineModelButtons();
+                    });
+                }
+            });
+        });
+    }
+
+    private Button makeActionPill(String text, float d) {
+        Button btn = new Button(this);
+        btn.setAllCaps(false);
+        btn.setTextColor(TEXT_PRIMARY);
+        btn.setTextSize(14);
+        btn.setText(text);
+        btn.setBackground(makeRoundedBg(Color.parseColor("#263348"), 16 * d, (int) (1 * d), STROKE_CYAN));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                (int) (44 * d)
+        );
+        lp.topMargin = (int) (6 * d);
+        lp.bottomMargin = (int) (6 * d);
+        btn.setLayoutParams(lp);
+        return btn;
     }
 
     private LinearLayout makeCornerZoneCard(
@@ -143,19 +219,7 @@ public class MainActivity extends AppCompatActivity {
         card.addView(makeSectionTitle(title, d));
         card.addView(makeCheck("Включить удержание в этом углу", enabled, (b) -> saveBool(keyEnabled, b), d));
 
-        Button btnPick = new Button(this);
-        btnPick.setAllCaps(false);
-        btnPick.setTextColor(TEXT_PRIMARY);
-        btnPick.setTextSize(14);
-        btnPick.setText(curAppLabel.isEmpty() ? "Выбрать приложение..." : "Приложение: " + curAppLabel);
-        btnPick.setBackground(makeRoundedBg(Color.parseColor("#263348"), 16 * d, (int) (1 * d), STROKE_CYAN));
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                (int) (44 * d)
-        );
-        lp.topMargin = (int) (6 * d);
-        lp.bottomMargin = (int) (10 * d);
-        btnPick.setLayoutParams(lp);
+        Button btnPick = makeActionPill(curAppLabel.isEmpty() ? "Выбрать приложение..." : "Приложение: " + curAppLabel, d);
         btnPick.setOnClickListener(v -> showAppPickerDialog((pkg, label) -> {
             SharedPreferences.Editor ed = Prefs.get(this).edit();
             ed.putString(keyPkg, pkg);
@@ -328,5 +392,11 @@ public class MainActivity extends AppCompatActivity {
         Intent intent = new Intent(Prefs.ACTION_RELOAD_SETTINGS);
         intent.setPackage(getPackageName());
         sendBroadcast(intent);
+    }
+
+    @Override
+    protected void onDestroy() {
+        super.onDestroy();
+        executor.shutdownNow();
     }
 }
