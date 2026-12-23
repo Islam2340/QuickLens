@@ -18,8 +18,12 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ConcurrentHashMap;
 
 public class TranslationHelper {
+
+    private static final ConcurrentHashMap<String, String> TRANSLATION_CACHE = new ConcurrentHashMap<>();
+
 
     public static final String[] LANG_CODES = {
             "auto", "en", "zh", "de", "fr", "es", "ja", "ko", "tr", "ar"
@@ -93,19 +97,54 @@ public class TranslationHelper {
     public static void translateBlocks(Context ctx, List<OverlayView.TextBlockItem> blocks) {
         if (blocks == null || blocks.isEmpty()) return;
         String sourceLang = Prefs.getSourceLang(ctx);
+
+        // 1. Сначала мгновенно заполняем из кэша те абзацы, которые уже переводились
+        List<OverlayView.TextBlockItem> uncached = new ArrayList<>();
+        for (OverlayView.TextBlockItem item : blocks) {
+            String key = sourceLang + "|" + item.originalText.replace("\n", " ").trim();
+            String cached = TRANSLATION_CACHE.get(key);
+            if (cached != null) {
+                item.translatedText = cached;
+            } else {
+                uncached.add(item);
+            }
+        }
+        if (uncached.isEmpty()) return;
+
         boolean preferOffline = Prefs.isPreferOffline(ctx);
-        String offlineLang = resolveOfflineLang(sourceLang, blocks);
+        String offlineLang = resolveOfflineLang(sourceLang, uncached);
 
         if (preferOffline) {
             if (offlineLang != null && isOfflineModelReady(offlineLang)) {
-                if (translateBlocksOffline(offlineLang, blocks)) return;
+                if (translateBlocksOffline(offlineLang, uncached)) {
+                    saveToCache(sourceLang, uncached);
+                    return;
+                }
             }
-            batchTranslateOnline(sourceLang, blocks);
+            if (batchTranslateOnline(sourceLang, uncached)) {
+                saveToCache(sourceLang, uncached);
+            }
         } else {
-            // По умолчанию: сначала качественный онлайн, а при отсутствии интернета — офлайн
-            if (batchTranslateOnline(sourceLang, blocks)) return;
+            if (batchTranslateOnline(sourceLang, uncached)) {
+                saveToCache(sourceLang, uncached);
+                return;
+            }
             if (offlineLang != null && isOfflineModelReady(offlineLang)) {
-                translateBlocksOffline(offlineLang, blocks);
+                if (translateBlocksOffline(offlineLang, uncached)) {
+                    saveToCache(sourceLang, uncached);
+                }
+            }
+        }
+    }
+
+    private static void saveToCache(String sourceLang, List<OverlayView.TextBlockItem> blocks) {
+        if (TRANSLATION_CACHE.size() > 500) {
+            TRANSLATION_CACHE.clear();
+        }
+        for (OverlayView.TextBlockItem item : blocks) {
+            if (item.translatedText != null && !item.translatedText.trim().isEmpty()) {
+                String key = sourceLang + "|" + item.originalText.replace("\n", " ").trim();
+                TRANSLATION_CACHE.put(key, item.translatedText);
             }
         }
     }
