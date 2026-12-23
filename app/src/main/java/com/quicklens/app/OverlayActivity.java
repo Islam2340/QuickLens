@@ -1,5 +1,6 @@
 package com.quicklens.app;
 
+import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
@@ -35,16 +36,10 @@ import com.google.mlkit.vision.text.TextRecognizer;
 import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions;
 import com.googlecode.tesseract.android.ResultIterator;
 import com.googlecode.tesseract.android.TessBaseAPI;
-import org.json.JSONArray;
-import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
-import java.io.InputStreamReader;
-import java.net.HttpURLConnection;
-import java.net.URL;
 import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
@@ -59,7 +54,6 @@ public class OverlayActivity extends AppCompatActivity {
     private FrameLayout translateCircleBg;
     private TextView translateLabel;
     private FrameLayout circleModeBg;
-    private boolean isTranslating = false;
     private String currentSelectedText = "";
     private final ExecutorService executor = Executors.newFixedThreadPool(2);
     private final List<OverlayView.TextBlockItem> mlKitBlocks = new ArrayList<>();
@@ -68,7 +62,6 @@ public class OverlayActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        // Кнопка «Назад» просто закрывает оверлей и возвращает в предыдущее приложение
         getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
             @Override
             public void handleOnBackPressed() {
@@ -230,9 +223,16 @@ public class OverlayActivity extends AppCompatActivity {
         circleModeBg = circleItem.circleBg;
         row.addView(circleItem.container);
 
-        ActionCircle translateItem = makeCircleAction(R.drawable.ic_translate, "ПЕРЕВОД", d, v -> toggleTranslation());
+        // Кнопка ПЕРЕВОД: короткое нажатие — живой перевод с прокруткой; удержание — выбор языка
+        String langShort = TranslationHelper.getLangShortName(Prefs.getSourceLang(this));
+        String trTitle = "auto".equals(Prefs.getSourceLang(this)) ? "ПЕРЕВОД" : "ПЕРЕВОД (" + langShort + ")";
+        ActionCircle translateItem = makeCircleAction(R.drawable.ic_translate, trTitle, d, v -> startLiveScrollingTranslation());
         translateCircleBg = translateItem.circleBg;
         translateLabel = translateItem.label;
+        translateItem.container.setOnLongClickListener(v -> {
+            showLanguagePickerDialog();
+            return true;
+        });
         row.addView(translateItem.container);
 
         ActionCircle settingsItem = makeCircleAction(R.drawable.ic_settings, "НАСТРОЙКИ", d, v -> {
@@ -251,6 +251,36 @@ public class OverlayActivity extends AppCompatActivity {
 
         root.addView(bottomContainer);
         setContentView(root);
+    }
+
+    private void showLanguagePickerDialog() {
+        String current = Prefs.getSourceLang(this);
+        int checkedIndex = 0;
+        for (int i = 0; i < TranslationHelper.LANG_CODES.length; i++) {
+            if (TranslationHelper.LANG_CODES[i].equals(current)) {
+                checkedIndex = i;
+                break;
+            }
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Язык оригинала (перевод на русский)")
+                .setSingleChoiceItems(TranslationHelper.LANG_NAMES, checkedIndex, (dialog, which) -> {
+                    String chosenCode = TranslationHelper.LANG_CODES[which];
+                    Prefs.setSourceLang(this, chosenCode);
+                    String shortName = TranslationHelper.getLangShortName(chosenCode);
+                    translateLabel.setText("auto".equals(chosenCode) ? "ПЕРЕВОД" : "ПЕРЕВОД (" + shortName + ")");
+                    Toast.makeText(this, "Язык: " + TranslationHelper.LANG_NAMES[which], Toast.LENGTH_SHORT).show();
+                    dialog.dismiss();
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
+    }
+
+    private void startLiveScrollingTranslation() {
+        Intent intent = new Intent(Prefs.ACTION_START_LIVE_TRANSLATE);
+        intent.setPackage(getPackageName());
+        sendBroadcast(intent);
+        closeOverlay();
     }
 
     private static class ActionCircle {
@@ -285,7 +315,7 @@ public class OverlayActivity extends AppCompatActivity {
         TextView label = new TextView(this);
         label.setText(title);
         label.setTextColor(Color.parseColor("#CBD5E1"));
-        label.setTextSize(9.5f);
+        label.setTextSize(9.2f);
         label.setTypeface(Typeface.DEFAULT_BOLD);
         label.setGravity(Gravity.CENTER);
         label.setSingleLine(true);
@@ -377,7 +407,6 @@ public class OverlayActivity extends AppCompatActivity {
                         float conf = it.confidence(TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE);
                         String line = it.getUTF8Text(TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE);
                         Rect rect = it.getBoundingRect(TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE);
-                        // Принимаем кириллицу только при высокой уверенности, чтобы не портить английский текст
                         if (conf >= 75f && line != null && rect != null && rect.bottom > statusBarSkipPx) {
                             String trimmed = line.trim();
                             if (isCleanCyrillic(trimmed)) {
@@ -423,104 +452,6 @@ public class OverlayActivity extends AppCompatActivity {
             if ((c >= 'А' && c <= 'я') || c == 'Ё' || c == 'ё') cyr++;
         }
         return total > 0 && ((float) cyr / total) >= 0.65f;
-    }
-
-    private void toggleTranslation() {
-        if (isTranslating) return;
-        float d = getResources().getDisplayMetrics().density;
-
-        if (overlayView.isShowTranslation()) {
-            overlayView.setShowTranslation(false);
-            translateCircleBg.setBackground(makeCircleBg(Color.parseColor("#24FFFFFF"), false, d));
-            translateLabel.setText("ПЕРЕВОД");
-            hintTextView.setText("Обведите объект или нажмите на текст");
-            return;
-        }
-
-        // Для перевода всегда используем чистые блоки ML Kit (без искажений от русского Tesseract)
-        List<OverlayView.TextBlockItem> blocks;
-        synchronized (mlKitBlocks) {
-            blocks = new ArrayList<>(mlKitBlocks);
-        }
-        if (blocks.isEmpty()) {
-            Toast.makeText(this, "Текст на экране не найден", Toast.LENGTH_SHORT).show();
-            return;
-        }
-
-        isTranslating = true;
-        hintTextView.setText("Переводим экран...");
-        translateCircleBg.setBackground(makeCircleBg(Color.parseColor("#4D4FC3F7"), true, d));
-
-        executor.execute(() -> {
-            batchTranslateToRussian(blocks);
-            runOnUiThread(() -> {
-                isTranslating = false;
-                overlayView.setTextBlocks(blocks);
-                translateLabel.setText("ОРИГИНАЛ");
-                hintTextView.setText("Экран переведён • нажмите на блок для копирования");
-                overlayView.setShowTranslation(true);
-            });
-        });
-    }
-
-    private void batchTranslateToRussian(List<OverlayView.TextBlockItem> blocks) {
-        List<OverlayView.TextBlockItem> needTranslate = new ArrayList<>();
-        StringBuilder joined = new StringBuilder();
-        String sep = "\n###\n";
-
-        for (OverlayView.TextBlockItem item : blocks) {
-            if (item.translatedText == null) {
-                if (needTranslate.size() > 0) joined.append(sep);
-                joined.append(item.originalText.replace("\n", " "));
-                needTranslate.add(item);
-            }
-        }
-        if (needTranslate.isEmpty()) return;
-
-        // 1 быстрый пакетный запрос вместо десятков отдельных
-        String batchResult = translateSingleText(joined.toString());
-        if (batchResult != null) {
-            String[] parts = batchResult.split("\s*###\s*");
-            if (parts.length == needTranslate.size()) {
-                for (int i = 0; i < needTranslate.size(); i++) {
-                    needTranslate.get(i).translatedText = parts[i].trim();
-                }
-                return;
-            }
-        }
-
-        // Запасной вариант, если разделитель сбился
-        for (OverlayView.TextBlockItem item : needTranslate) {
-            String res = translateSingleText(item.originalText.replace("\n", " "));
-            item.translatedText = res != null ? res : item.originalText;
-        }
-    }
-
-    private String translateSingleText(String text) {
-        try {
-            String encoded = URLEncoder.encode(text, StandardCharsets.UTF_8.name());
-            URL url = new URL("https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=ru&dt=t&q=" + encoded);
-            HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-            conn.setConnectTimeout(5000);
-            conn.setReadTimeout(5000);
-            conn.setRequestProperty("User-Agent", "Mozilla/5.0");
-
-            try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
-                StringBuilder sb = new StringBuilder();
-                String line;
-                while ((line = br.readLine()) != null) sb.append(line);
-
-                JSONArray root = new JSONArray(sb.toString());
-                JSONArray sentences = root.getJSONArray(0);
-                StringBuilder translated = new StringBuilder();
-                for (int i = 0; i < sentences.length(); i++) {
-                    translated.append(sentences.getJSONArray(i).getString(0));
-                }
-                return translated.toString();
-            }
-        } catch (Exception e) {
-            return null;
-        }
     }
 
     private void copyToClipboard(String text) {
