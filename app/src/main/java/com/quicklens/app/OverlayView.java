@@ -33,6 +33,7 @@ public class OverlayView extends View {
         void onTextBlockTapped(TextBlockItem item);
         void onEmptyTapped();
         void onRegionCircled(Bitmap croppedBitmap);
+        void onBackGesture();
     }
 
     private Bitmap screenshot;
@@ -52,6 +53,8 @@ public class OverlayView extends View {
     private final RectF lassoBounds = new RectF();
     private float startX, startY;
     private boolean isDragging = false;
+    private boolean isEdgeBackSwipe = false;
+    private boolean backTriggered = false;
 
     public OverlayView(Context context) {
         super(context);
@@ -193,19 +196,39 @@ public class OverlayView extends View {
     @Override
     public boolean onTouchEvent(MotionEvent event) {
         if (screenshot == null) return false;
+        float density = getResources().getDisplayMetrics().density;
+        float edgeMarginPx = 30f * density;
+        float backThresholdPx = 42f * density;
 
         switch (event.getAction()) {
             case MotionEvent.ACTION_DOWN:
                 startX = event.getX();
                 startY = event.getY();
                 isDragging = false;
+                backTriggered = false;
+                isEdgeBackSwipe = (startX <= edgeMarginPx) || (startX >= getWidth() - edgeMarginPx);
                 lassoPath.reset();
-                lassoPath.moveTo(startX, startY);
+                if (!isEdgeBackSwipe) {
+                    lassoPath.moveTo(startX, startY);
+                }
                 return true;
 
             case MotionEvent.ACTION_MOVE:
                 float x = event.getX();
                 float y = event.getY();
+                if (isEdgeBackSwipe) {
+                    if (!backTriggered) {
+                        float dx = Math.abs(x - startX);
+                        float dy = Math.abs(y - startY);
+                        boolean inward = (startX <= edgeMarginPx && x > startX)
+                                || (startX >= getWidth() - edgeMarginPx && x < startX);
+                        if (inward && dx > backThresholdPx && dx > dy * 1.2f) {
+                            backTriggered = true;
+                            if (listener != null) listener.onBackGesture();
+                        }
+                    }
+                    return true;
+                }
                 if (!isDragging && Math.hypot(x - startX, y - startY) > 28f) {
                     isDragging = true;
                     selectedBlock = null;
@@ -217,13 +240,24 @@ public class OverlayView extends View {
                 return true;
 
             case MotionEvent.ACTION_UP:
+            case MotionEvent.ACTION_CANCEL:
+                if (isEdgeBackSwipe) {
+                    isEdgeBackSwipe = false;
+                    if (!backTriggered && event.getAction() == MotionEvent.ACTION_UP) {
+                        handleTap(event.getX(), event.getY());
+                    }
+                    backTriggered = false;
+                    return true;
+                }
                 if (isDragging) {
                     isDragging = false;
                     lassoPath.computeBounds(lassoBounds, true);
                     lassoPath.reset();
                     invalidate();
-                    cropAndEmit(lassoBounds);
-                } else {
+                    if (event.getAction() == MotionEvent.ACTION_UP) {
+                        cropAndEmit(lassoBounds);
+                    }
+                } else if (event.getAction() == MotionEvent.ACTION_UP) {
                     handleTap(event.getX(), event.getY());
                 }
                 return true;
