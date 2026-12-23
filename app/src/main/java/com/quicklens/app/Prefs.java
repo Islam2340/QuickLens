@@ -29,8 +29,8 @@ public class Prefs {
     public static final String KEY_RIGHT_PKG = "right_pkg";
     public static final String KEY_RIGHT_LABEL = "right_label";
 
-    // Язык оригинала для перевода ("auto", "en", "zh", "de", "fr", "es", "ja", "ko", "tr", "ar")
     public static final String KEY_SOURCE_LANG = "source_lang";
+    public static final String KEY_PREFER_OFFLINE = "prefer_offline";
 
     public static SharedPreferences get(Context ctx) {
         return ctx.getSharedPreferences(NAME, Context.MODE_PRIVATE);
@@ -58,4 +58,6 @@ public class Prefs {
 
     public static String getSourceLang(Context ctx) { return get(ctx).getString(KEY_SOURCE_LANG, "auto"); }
     public static void setSourceLang(Context ctx, String lang) { get(ctx).edit().putString(KEY_SOURCE_LANG, lang).apply(); }
+
+    public static boolean isPreferOffline(Context ctx) { return get(ctx).getBoolean(KEY_PREFER_OFFLINE, false); }
 }
