@@ -917,6 +917,22 @@ public class ScreenTriggerService extends AccessibilityService {
     }
 
     private boolean isGarbledCyrillicAsLatin(String text) {
+        if (text == null || text.isEmpty()) return true;
+        // 1. Уже есть кириллица — не трогаем
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if ((c >= 'А' && c <= 'я') || c == 'Ё' || c == 'ё') return true;
+        }
+        // 2. Цифра внутри слова между буквами (например, Coo6uecTB, Mapa3MH)
+        for (int i = 1; i < text.length() - 1; i++) {
+            char prev = text.charAt(i - 1);
+            char cur = text.charAt(i);
+            char next = text.charAt(i + 1);
+            if (Character.isLetter(prev) && Character.isDigit(cur) && Character.isLetter(next)) {
+                return true;
+            }
+        }
+        // 3. Резкий переход строчная -> ЗАГЛАВНАЯ внутри короткого слова (например, cepBuc, Coo6uecTB)
         int weirdTransitions = 0;
         for (int i = 1; i < text.length(); i++) {
             char prev = text.charAt(i - 1);
@@ -925,7 +941,26 @@ public class ScreenTriggerService extends AccessibilityService {
                 weirdTransitions++;
             }
         }
-        return weirdTransitions >= 2;
+        if (weirdTransitions >= 2) return true;
+        if (weirdTransitions == 1 && text.length() <= 12 && !text.contains(" ")) return true;
+        return false;
+    }
+
+    private boolean isSameOrUntranslated(String orig, String trans) {
+        if (trans == null || trans.trim().isEmpty()) return true;
+        String a = orig.replaceAll("[^\p{L}\p{N}]", "").toLowerCase();
+        String b = trans.replaceAll("[^\p{L}\p{N}]", "").toLowerCase();
+        if (a.isEmpty() || a.equals(b)) return true;
+        // Если в «переводе» вообще нет кириллицы и нет цифр-единиц — скорее всего это имя/бренд или непереведённый мусор
+        boolean hasCyr = false;
+        for (int i = 0; i < b.length(); i++) {
+            char c = b.charAt(i);
+            if ((c >= 'а' && c <= 'я') || c == 'ё') {
+                hasCyr = true;
+                break;
+            }
+        }
+        return !hasCyr;
     }
 
     private int sampleCleanBackground(Bitmap bmp, Rect r) {
@@ -969,6 +1004,7 @@ public class ScreenTriggerService extends AccessibilityService {
                         int w = bitmap.getWidth();
                         int h = bitmap.getHeight();
                         for (OverlayView.TextBlockItem item : blocks) {
+                            if (isSameOrUntranslated(item.originalText, item.translatedText)) continue;
                             int bgColor = sampleCleanBackground(bitmap, item.bitmapRect);
                             liveBlocks.add(new LiveTranslationView.LiveBlock(item.translatedText, item.bitmapRect, bgColor));
                         }
