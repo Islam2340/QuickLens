@@ -27,10 +27,10 @@ import androidx.annotation.NonNull;
 public class ScreenTriggerService extends AccessibilityService {
 
     private WindowManager windowManager;
-    private View triggerView;
+    private View centerZoneView;
+    private View leftZoneView;
+    private View rightZoneView;
     private final Handler handler = new Handler(Looper.getMainLooper());
-    private float downX, downY;
-    private boolean isTriggered = false;
 
     private static final long LONG_PRESS_MS = 450;
     private static final float MOVE_CANCEL_DP = 18f;
@@ -41,15 +41,10 @@ public class ScreenTriggerService extends AccessibilityService {
     private boolean volUpPressed = false;
     private boolean volDownPressed = false;
 
-    private final Runnable longPressRunnable = () -> {
-        isTriggered = true;
-        triggerCapture();
-    };
-
     private final BroadcastReceiver settingsReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
-            updateBottomTriggerZone();
+            updateAllTriggerZones();
         }
     };
 
@@ -63,32 +58,63 @@ public class ScreenTriggerService extends AccessibilityService {
         } else {
             registerReceiver(settingsReceiver, filter);
         }
-        updateBottomTriggerZone();
+        updateAllTriggerZones();
     }
 
-    private void removeTriggerView() {
-        if (triggerView != null && windowManager != null) {
+    private void safeRemoveView(View v) {
+        if (v != null && windowManager != null) {
             try {
-                windowManager.removeView(triggerView);
+                windowManager.removeView(v);
             } catch (Exception ignored) {}
-            triggerView = null;
         }
     }
 
-    private void updateBottomTriggerZone() {
-        removeTriggerView();
-        if (!Prefs.isZoneEnabled(this)) return;
+    private void updateAllTriggerZones() {
+        safeRemoveView(centerZoneView); centerZoneView = null;
+        safeRemoveView(leftZoneView); leftZoneView = null;
+        safeRemoveView(rightZoneView); rightZoneView = null;
 
-        float density = getResources().getDisplayMetrics().density;
-        int widthPx = (int) (Prefs.getZoneWidthDp(this) * density);
-        int heightPx = (int) (Prefs.getZoneHeightDp(this) * density);
+        boolean visible = Prefs.isZoneVisible(this);
 
-        triggerView = new View(this);
-        if (Prefs.isZoneVisible(this)) {
-            triggerView.setBackgroundColor(Color.argb(100, 79, 195, 247));
-        } else {
-            triggerView.setBackgroundColor(Color.argb(1, 255, 255, 255));
+        if (Prefs.isZoneEnabled(this)) {
+            centerZoneView = createZoneView(
+                    Prefs.getZoneWidthDp(this),
+                    Prefs.getZoneHeightDp(this),
+                    Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL,
+                    visible ? Color.argb(105, 79, 195, 247) : Color.argb(1, 255, 255, 255),
+                    this::triggerCapture
+            );
         }
+
+        if (Prefs.isLeftEnabled(this)) {
+            leftZoneView = createZoneView(
+                    Prefs.getLeftWidthDp(this),
+                    Prefs.getLeftHeightDp(this),
+                    Gravity.BOTTOM | Gravity.START,
+                    visible ? Color.argb(105, 76, 175, 80) : Color.argb(1, 255, 255, 255),
+                    () -> launchAppByPackage(Prefs.getLeftPkg(this))
+            );
+        }
+
+        if (Prefs.isRightEnabled(this)) {
+            rightZoneView = createZoneView(
+                    Prefs.getRightWidthDp(this),
+                    Prefs.getRightHeightDp(this),
+                    Gravity.BOTTOM | Gravity.END,
+                    visible ? Color.argb(105, 255, 152, 0) : Color.argb(1, 255, 255, 255),
+                    () -> launchAppByPackage(Prefs.getRightPkg(this))
+            );
+        }
+    }
+
+    private View createZoneView(int widthDp, int heightDp, int gravity, int bgColor, Runnable onLongPress) {
+        float density = getResources().getDisplayMetrics().density;
+        int widthPx = (int) (widthDp * density);
+        int heightPx = (int) (heightDp * density);
+        float cancelSlopPx = MOVE_CANCEL_DP * density;
+
+        View view = new View(this);
+        view.setBackgroundColor(bgColor);
 
         WindowManager.LayoutParams params = new WindowManager.LayoutParams(
                 widthPx,
@@ -99,36 +125,52 @@ public class ScreenTriggerService extends AccessibilityService {
                         | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
                 PixelFormat.TRANSLUCENT
         );
-        params.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
+        params.gravity = gravity;
 
-        float cancelSlopPx = MOVE_CANCEL_DP * density;
+        final float[] downPos = new float[2];
+        final boolean[] triggered = new boolean[1];
+        final Runnable task = () -> {
+            triggered[0] = true;
+            onLongPress.run();
+        };
 
-        triggerView.setOnTouchListener((v, event) -> {
+        view.setOnTouchListener((v, event) -> {
             switch (event.getAction()) {
                 case MotionEvent.ACTION_DOWN:
-                    isTriggered = false;
-                    downX = event.getRawX();
-                    downY = event.getRawY();
-                    handler.postDelayed(longPressRunnable, LONG_PRESS_MS);
+                    triggered[0] = false;
+                    downPos[0] = event.getRawX();
+                    downPos[1] = event.getRawY();
+                    handler.postDelayed(task, LONG_PRESS_MS);
                     return true;
 
                 case MotionEvent.ACTION_MOVE:
-                    float dx = Math.abs(event.getRawX() - downX);
-                    float dy = Math.abs(event.getRawY() - downY);
+                    float dx = Math.abs(event.getRawX() - downPos[0]);
+                    float dy = Math.abs(event.getRawY() - downPos[1]);
                     if (dx > cancelSlopPx || dy > cancelSlopPx) {
-                        handler.removeCallbacks(longPressRunnable);
+                        handler.removeCallbacks(task);
                     }
                     return true;
 
                 case MotionEvent.ACTION_UP:
                 case MotionEvent.ACTION_CANCEL:
-                    handler.removeCallbacks(longPressRunnable);
-                    return isTriggered;
+                    handler.removeCallbacks(task);
+                    return triggered[0];
             }
             return false;
         });
 
-        windowManager.addView(triggerView, params);
+        windowManager.addView(view, params);
+        return view;
+    }
+
+    private void launchAppByPackage(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return;
+        vibrateShort();
+        Intent launch = getPackageManager().getLaunchIntentForPackage(pkg);
+        if (launch != null) {
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(launch);
+        }
     }
 
     @Override
@@ -224,10 +266,12 @@ public class ScreenTriggerService extends AccessibilityService {
     @Override
     public void onDestroy() {
         super.onDestroy();
-        handler.removeCallbacks(longPressRunnable);
+        handler.removeCallbacksAndMessages(null);
         try {
             unregisterReceiver(settingsReceiver);
         } catch (Exception ignored) {}
-        removeTriggerView();
+        safeRemoveView(centerZoneView);
+        safeRemoveView(leftZoneView);
+        safeRemoveView(rightZoneView);
     }
 }
