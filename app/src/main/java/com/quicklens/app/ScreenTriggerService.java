@@ -52,6 +52,7 @@ import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.URLEncoder;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -89,8 +90,8 @@ public class ScreenTriggerService extends AccessibilityService {
     private static final long LONG_PRESS_MS = 450;
     private static final float MOVE_CANCEL_DP = 18f;
     private static final long DOUBLE_PRESS_WINDOW_MS = 380;
-    private static final long LIVE_DEBOUNCE_MS = 520;
-    private static final long LIVE_MIN_INTERVAL_MS = 1150;
+    private static final long LIVE_DEBOUNCE_MS = 260;
+    private static final long LIVE_MIN_INTERVAL_MS = 550;
 
     private long lastVolUpTime = 0;
     private long lastVolDownTime = 0;
@@ -913,7 +914,7 @@ public class ScreenTriggerService extends AccessibilityService {
                     if (liveTranslationView != null) liveTranslationView.setVisibility(View.VISIBLE);
                 }
             });
-        }, 120);
+        }, 70);
     }
 
     private boolean isGarbledCyrillicAsLatin(String text) {
@@ -1016,6 +1017,37 @@ public class ScreenTriggerService extends AccessibilityService {
         return bmp.getPixel(x1, y1);
     }
 
+    private List<OverlayView.TextBlockItem> mergeParagraphBlocks(List<OverlayView.TextBlockItem> raw) {
+        if (raw.size() <= 1) return raw;
+        Collections.sort(raw, (a, b) -> Integer.compare(a.bitmapRect.top, b.bitmapRect.top));
+
+        List<OverlayView.TextBlockItem> merged = new ArrayList<>();
+        OverlayView.TextBlockItem current = raw.get(0);
+
+        for (int i = 1; i < raw.size(); i++) {
+            OverlayView.TextBlockItem next = raw.get(i);
+            int verticalGap = next.bitmapRect.top - current.bitmapRect.bottom;
+            int refHeight = Math.min(current.bitmapRect.height(), next.bitmapRect.height());
+            int maxGap = Math.max(24, (int) (refHeight * 0.75f));
+
+            boolean closeVertically = verticalGap >= -12 && verticalGap <= maxGap;
+            int minW = Math.min(current.bitmapRect.width(), next.bitmapRect.width());
+            int leftDiff = Math.abs(current.bitmapRect.left - next.bitmapRect.left);
+            boolean sameColumn = leftDiff <= Math.max(40, (int) (minW * 0.25f));
+
+            if (closeVertically && sameColumn) {
+                Rect unionRect = new Rect(current.bitmapRect);
+                unionRect.union(next.bitmapRect);
+                current = new OverlayView.TextBlockItem(current.originalText + " " + next.originalText, unionRect);
+            } else {
+                merged.add(current);
+                current = next;
+            }
+        }
+        merged.add(current);
+        return merged;
+    }
+
     private void processLiveScreenshot(Bitmap bitmap) {
         int statusBarSkipPx = (int) (36 * getResources().getDisplayMetrics().density);
         final List<Rect> cyrillicUiRects = getCyrillicUiRects();
@@ -1036,7 +1068,8 @@ public class ScreenTriggerService extends AccessibilityService {
                         }
                     }
 
-                    if (blocks.isEmpty() || !liveTranslateActive) {
+                    List<OverlayView.TextBlockItem> finalBlocks = mergeParagraphBlocks(blocks);
+                    if (finalBlocks.isEmpty() || !liveTranslateActive) {
                         bitmap.recycle();
                         liveCaptureInProgress = false;
                         if (liveTranslationView != null) {
@@ -1047,11 +1080,11 @@ public class ScreenTriggerService extends AccessibilityService {
                     }
 
                     bgExecutor.execute(() -> {
-                        TranslationHelper.translateBlocks(ScreenTriggerService.this, blocks);
+                        TranslationHelper.translateBlocks(ScreenTriggerService.this, finalBlocks);
                         List<LiveTranslationView.LiveBlock> liveBlocks = new ArrayList<>();
                         int w = bitmap.getWidth();
                         int h = bitmap.getHeight();
-                        for (OverlayView.TextBlockItem item : blocks) {
+                        for (OverlayView.TextBlockItem item : finalBlocks) {
                             if (isSameOrUntranslated(item.originalText, item.translatedText)) continue;
                             int bgColor = sampleCleanBackground(bitmap, item.bitmapRect);
                             liveBlocks.add(new LiveTranslationView.LiveBlock(item.translatedText, item.bitmapRect, bgColor));
