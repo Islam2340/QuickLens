@@ -2,6 +2,8 @@ plugins {
     id 'com.android.application'
 }
 
+def runNum = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInteger()
+
 android {
     namespace 'com.quicklens.app'
     compileSdk 35
@@ -10,13 +12,26 @@ android {
         applicationId "com.quicklens.app"
         minSdk 30
         targetSdk 35
-        versionCode 1
-        versionName "1.0"
+        versionCode 100 + runNum
+        versionName "2.${runNum}"
+    }
+
+    signingConfigs {
+        fixedDebug {
+            storeFile file('quicklens.keystore')
+            storePassword 'quicklens123'
+            keyAlias 'quicklens'
+            keyPassword 'quicklens123'
+        }
     }
 
     buildTypes {
+        debug {
+            signingConfig signingConfigs.fixedDebug
+        }
         release {
             minifyEnabled false
+            signingConfig signingConfigs.fixedDebug
         }
     }
 
@@ -30,4 +45,5 @@ dependencies {
     implementation 'androidx.appcompat:appcompat:1.7.0'
     implementation 'com.google.android.material:material:1.12.0'
     implementation 'com.google.mlkit:text-recognition-chinese:16.0.1'
+    implementation 'cz.adaptech.tesseract4android:tesseract4android:4.7.0'
 }
