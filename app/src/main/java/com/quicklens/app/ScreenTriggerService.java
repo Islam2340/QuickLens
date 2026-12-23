@@ -963,6 +963,51 @@ public class ScreenTriggerService extends AccessibilityService {
         return !hasCyr;
     }
 
+    private void collectCyrillicNodeRects(AccessibilityNodeInfo node, List<Rect> out) {
+        if (node == null) return;
+        CharSequence txt = node.getText();
+        CharSequence desc = node.getContentDescription();
+        String s = txt != null ? txt.toString() : (desc != null ? desc.toString() : null);
+        if (s != null && !s.isEmpty()) {
+            for (int i = 0; i < s.length(); i++) {
+                char c = s.charAt(i);
+                if ((c >= 'А' && c <= 'я') || c == 'Ё' || c == 'ё') {
+                    Rect r = new Rect();
+                    node.getBoundsInScreen(r);
+                    if (!r.isEmpty()) out.add(r);
+                    break;
+                }
+            }
+        }
+        int count = node.getChildCount();
+        for (int i = 0; i < count; i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child != null) {
+                collectCyrillicNodeRects(child, out);
+                child.recycle();
+            }
+        }
+    }
+
+    private List<Rect> getCyrillicUiRects() {
+        List<Rect> rects = new ArrayList<>();
+        try {
+            AccessibilityNodeInfo root = getRootInActiveWindow();
+            if (root != null) {
+                collectCyrillicNodeRects(root, rects);
+                root.recycle();
+            }
+        } catch (Exception ignored) {}
+        return rects;
+    }
+
+    private boolean overlapsAny(Rect box, List<Rect> rects) {
+        for (Rect r : rects) {
+            if (Rect.intersects(box, r)) return true;
+        }
+        return false;
+    }
+
     private int sampleCleanBackground(Bitmap bmp, Rect r) {
         int w = bmp.getWidth();
         int h = bmp.getHeight();
@@ -973,6 +1018,7 @@ public class ScreenTriggerService extends AccessibilityService {
 
     private void processLiveScreenshot(Bitmap bitmap) {
         int statusBarSkipPx = (int) (36 * getResources().getDisplayMetrics().density);
+        final List<Rect> cyrillicUiRects = getCyrillicUiRects();
         TextRecognizer recognizer = TextRecognition.getClient(
                 new ChineseTextRecognizerOptions.Builder().build());
         InputImage image = InputImage.fromBitmap(bitmap, 0);
@@ -983,7 +1029,9 @@ public class ScreenTriggerService extends AccessibilityService {
                     for (Text.TextBlock block : result.getTextBlocks()) {
                         Rect box = block.getBoundingBox();
                         String txt = block.getText().trim();
-                        if (box != null && box.bottom > statusBarSkipPx && !txt.isEmpty() && !isGarbledCyrillicAsLatin(txt)) {
+                        if (box != null && box.bottom > statusBarSkipPx && !txt.isEmpty()
+                                && !overlapsAny(box, cyrillicUiRects)
+                                && !isGarbledCyrillicAsLatin(txt)) {
                             blocks.add(new OverlayView.TextBlockItem(txt, box));
                         }
                     }
