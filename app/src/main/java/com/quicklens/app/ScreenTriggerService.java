@@ -52,6 +52,7 @@ public class ScreenTriggerService extends AccessibilityService {
     private long lastLiveCaptureMs = 0;
     private LiveTranslationView liveTranslationView;
     private LinearLayout liveControlPill;
+    private WindowManager.LayoutParams livePillParams;
     private TextView liveStatusText;
 
     private static final long LONG_PRESS_MS = 450;
@@ -207,7 +208,6 @@ public class ScreenTriggerService extends AccessibilityService {
 
         float d = getResources().getDisplayMetrics().density;
 
-        // 1. Полноэкранный прозрачный слой 1:1 со скриншотом (без смещения под статус-бар)
         liveTranslationView = new LiveTranslationView(this);
         WindowManager.LayoutParams overlayLp = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
@@ -224,7 +224,7 @@ public class ScreenTriggerService extends AccessibilityService {
         overlayLp.setFitInsetsTypes(0);
         windowManager.addView(liveTranslationView, overlayLp);
 
-        // 2. Компактная плавающая плашка управления (сверху справа)
+        // Компактная перетаскиваемая плашка внизу справа (удобно под большой палец)
         liveControlPill = new LinearLayout(this);
         liveControlPill.setOrientation(LinearLayout.HORIZONTAL);
         liveControlPill.setGravity(Gravity.CENTER_VERTICAL);
@@ -233,37 +233,70 @@ public class ScreenTriggerService extends AccessibilityService {
         bg.setCornerRadius(22 * d);
         bg.setStroke((int) (1.2f * d), Color.parseColor("#994FC3F7"));
         liveControlPill.setBackground(bg);
-        liveControlPill.setPadding((int) (14 * d), (int) (8 * d), (int) (12 * d), (int) (8 * d));
+        liveControlPill.setPadding((int) (12 * d), (int) (7 * d), (int) (10 * d), (int) (7 * d));
 
         liveStatusText = new TextView(this);
         String langShort = TranslationHelper.getLangShortName(Prefs.getSourceLang(this));
-        liveStatusText.setText("Перевод (" + langShort + ")");
+        liveStatusText.setText(langShort);
         liveStatusText.setTextColor(Color.parseColor("#E2E8F0"));
-        liveStatusText.setTextSize(12.5f);
+        liveStatusText.setTextSize(12);
         liveStatusText.setTypeface(Typeface.DEFAULT_BOLD);
         liveControlPill.addView(liveStatusText);
 
         TextView btnStop = new TextView(this);
-        btnStop.setText("  ✕  ");
+        btnStop.setText("  ✕");
         btnStop.setTextColor(Color.parseColor("#4FC3F7"));
         btnStop.setTextSize(15);
         btnStop.setTypeface(Typeface.DEFAULT_BOLD);
-        btnStop.setOnClickListener(v -> stopLiveTranslateMode());
         liveControlPill.addView(btnStop);
 
-        WindowManager.LayoutParams pillLp = new WindowManager.LayoutParams(
+        livePillParams = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
                 PixelFormat.TRANSLUCENT
         );
-        pillLp.gravity = Gravity.TOP | Gravity.END;
-        pillLp.x = (int) (14 * d);
-        pillLp.y = (int) (46 * d);
-        windowManager.addView(liveControlPill, pillLp);
+        livePillParams.gravity = Gravity.BOTTOM | Gravity.END;
+        livePillParams.x = (int) (14 * d);
+        livePillParams.y = (int) (88 * d);
 
-        scheduleLiveTranslateCapture(280);
+        // Перетаскивание плашки пальцем; короткий тап — выход из режима
+        final float[] startTouch = new float[2];
+        final int[] startPos = new int[2];
+        final boolean[] moved = new boolean[1];
+        liveControlPill.setOnTouchListener((v, event) -> {
+            switch (event.getAction()) {
+                case MotionEvent.ACTION_DOWN:
+                    startTouch[0] = event.getRawX();
+                    startTouch[1] = event.getRawY();
+                    startPos[0] = livePillParams.x;
+                    startPos[1] = livePillParams.y;
+                    moved[0] = false;
+                    return true;
+                case MotionEvent.ACTION_MOVE:
+                    float dx = event.getRawX() - startTouch[0];
+                    float dy = event.getRawY() - startTouch[1];
+                    if (Math.hypot(dx, dy) > 10 * d) {
+                        moved[0] = true;
+                        livePillParams.x = Math.max(0, (int) (startPos[0] - dx));
+                        livePillParams.y = Math.max(0, (int) (startPos[1] - dy));
+                        try {
+                            windowManager.updateViewLayout(liveControlPill, livePillParams);
+                        } catch (Exception ignored) {}
+                    }
+                    return true;
+                case MotionEvent.ACTION_UP:
+                    if (!moved[0]) {
+                        stopLiveTranslateMode();
+                    }
+                    return true;
+            }
+            return false;
+        });
+
+        windowManager.addView(liveControlPill, livePillParams);
+        scheduleLiveTranslateCapture(260);
     }
 
     private void stopLiveTranslateMode() {
@@ -288,7 +321,7 @@ public class ScreenTriggerService extends AccessibilityService {
         liveCaptureInProgress = true;
         lastLiveCaptureMs = SystemClock.uptimeMillis();
 
-        // Прячем и слой перевода, и нашу плашку, чтобы она не попадала в OCR
+        // Прячем слой перевода и плашку заранее (110 мс), чтобы они гарантированно не попали в скриншот
         if (liveTranslationView != null) liveTranslationView.setVisibility(View.INVISIBLE);
         if (liveControlPill != null) liveControlPill.setVisibility(View.INVISIBLE);
 
@@ -327,7 +360,7 @@ public class ScreenTriggerService extends AccessibilityService {
                     if (liveTranslationView != null) liveTranslationView.setVisibility(View.VISIBLE);
                 }
             });
-        }, 45);
+        }, 110);
     }
 
     private int sampleCleanBackground(Bitmap bmp, Rect r) {
@@ -404,6 +437,15 @@ public class ScreenTriggerService extends AccessibilityService {
     @Override
     protected boolean onKeyEvent(KeyEvent event) {
         int code = event.getKeyCode();
+
+        // Кнопка «Назад» / системный жест «Назад» выходит из режима живого перевода
+        if (liveTranslateActive && code == KeyEvent.KEYCODE_BACK) {
+            if (event.getAction() == KeyEvent.ACTION_UP) {
+                stopLiveTranslateMode();
+            }
+            return true;
+        }
+
         if (code != KeyEvent.KEYCODE_VOLUME_UP && code != KeyEvent.KEYCODE_VOLUME_DOWN) {
             return super.onKeyEvent(event);
         }
