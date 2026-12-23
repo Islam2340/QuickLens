@@ -47,7 +47,6 @@ public class ScreenTriggerService extends AccessibilityService {
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final ExecutorService translateExecutor = Executors.newSingleThreadExecutor();
 
-    // Живой перевод с прокруткой
     private boolean liveTranslateActive = false;
     private boolean liveCaptureInProgress = false;
     private long lastLiveCaptureMs = 0;
@@ -208,7 +207,7 @@ public class ScreenTriggerService extends AccessibilityService {
 
         float d = getResources().getDisplayMetrics().density;
 
-        // 1. Полноэкранный прозрачный слой, пропускающий ВСЕ касания и прокрутку
+        // 1. Полноэкранный прозрачный слой 1:1 со скриншотом (без смещения под статус-бар)
         liveTranslationView = new LiveTranslationView(this);
         WindowManager.LayoutParams overlayLp = new WindowManager.LayoutParams(
                 WindowManager.LayoutParams.MATCH_PARENT,
@@ -220,6 +219,9 @@ public class ScreenTriggerService extends AccessibilityService {
                         | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
                 PixelFormat.TRANSLUCENT
         );
+        overlayLp.gravity = Gravity.TOP | Gravity.START;
+        overlayLp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+        overlayLp.setFitInsetsTypes(0);
         windowManager.addView(liveTranslationView, overlayLp);
 
         // 2. Компактная плавающая плашка управления (сверху справа)
@@ -261,7 +263,6 @@ public class ScreenTriggerService extends AccessibilityService {
         pillLp.y = (int) (46 * d);
         windowManager.addView(liveControlPill, pillLp);
 
-        // Запускаем первый перевод сразу после закрытия OverlayActivity
         scheduleLiveTranslateCapture(280);
     }
 
@@ -287,10 +288,9 @@ public class ScreenTriggerService extends AccessibilityService {
         liveCaptureInProgress = true;
         lastLiveCaptureMs = SystemClock.uptimeMillis();
 
-        // Прячем наш слой перевода на момент скриншота, чтобы прочитать чистый оригинал
-        if (liveTranslationView != null) {
-            liveTranslationView.setVisibility(View.INVISIBLE);
-        }
+        // Прячем и слой перевода, и нашу плашку, чтобы она не попадала в OCR
+        if (liveTranslationView != null) liveTranslationView.setVisibility(View.INVISIBLE);
+        if (liveControlPill != null) liveControlPill.setVisibility(View.INVISIBLE);
 
         handler.postDelayed(() -> {
             if (!liveTranslateActive) {
@@ -300,6 +300,7 @@ public class ScreenTriggerService extends AccessibilityService {
             takeScreenshot(Display.DEFAULT_DISPLAY, getMainExecutor(), new TakeScreenshotCallback() {
                 @Override
                 public void onSuccess(@NonNull ScreenshotResult result) {
+                    if (liveControlPill != null) liveControlPill.setVisibility(View.VISIBLE);
                     HardwareBuffer buffer = result.getHardwareBuffer();
                     Bitmap softBitmap = null;
                     try {
@@ -322,10 +323,19 @@ public class ScreenTriggerService extends AccessibilityService {
                 @Override
                 public void onFailure(int errorCode) {
                     liveCaptureInProgress = false;
+                    if (liveControlPill != null) liveControlPill.setVisibility(View.VISIBLE);
                     if (liveTranslationView != null) liveTranslationView.setVisibility(View.VISIBLE);
                 }
             });
         }, 45);
+    }
+
+    private int sampleCleanBackground(Bitmap bmp, Rect r) {
+        int w = bmp.getWidth();
+        int h = bmp.getHeight();
+        int x1 = Math.max(0, Math.min(w - 1, r.left - 4));
+        int y1 = Math.max(0, Math.min(h - 1, r.top - 4));
+        return bmp.getPixel(x1, y1);
     }
 
     private void processLiveScreenshot(Bitmap bitmap) {
@@ -360,9 +370,7 @@ public class ScreenTriggerService extends AccessibilityService {
                         int w = bitmap.getWidth();
                         int h = bitmap.getHeight();
                         for (OverlayView.TextBlockItem item : blocks) {
-                            int x = Math.max(0, Math.min(w - 1, item.bitmapRect.left));
-                            int y = Math.max(0, Math.min(h - 1, item.bitmapRect.top));
-                            int bgColor = bitmap.getPixel(x, y);
+                            int bgColor = sampleCleanBackground(bitmap, item.bitmapRect);
                             liveBlocks.add(new LiveTranslationView.LiveBlock(item.translatedText, item.bitmapRect, bgColor));
                         }
                         bitmap.recycle();
@@ -487,11 +495,7 @@ public class ScreenTriggerService extends AccessibilityService {
         if (pkg != null && getPackageName().equals(pkg.toString())) return;
 
         int type = event.getEventType();
-        if (type == AccessibilityEvent.TYPE_VIEW_SCROLLED) {
-            // Скрываем старые блоки во время прокрутки и переводим заново, когда экран остановится
-            if (liveTranslationView != null) liveTranslationView.clearBlocks();
-            scheduleLiveTranslateCapture(LIVE_DEBOUNCE_MS);
-        } else if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+        if (type == AccessibilityEvent.TYPE_VIEW_SCROLLED || type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             if (liveTranslationView != null) liveTranslationView.clearBlocks();
             scheduleLiveTranslateCapture(LIVE_DEBOUNCE_MS);
         }
