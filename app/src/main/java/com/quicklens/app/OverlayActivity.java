@@ -89,7 +89,7 @@ public class OverlayActivity extends AppCompatActivity {
     }
 
     private void closeOverlay() {
-        finishAndRemoveTask();
+        finish();
         overridePendingTransition(0, 0);
     }
 
@@ -223,7 +223,6 @@ public class OverlayActivity extends AppCompatActivity {
         circleModeBg = circleItem.circleBg;
         row.addView(circleItem.container);
 
-        // Кнопка ПЕРЕВОД: короткое нажатие — живой перевод с прокруткой; удержание — выбор языка
         String langShort = TranslationHelper.getLangShortName(Prefs.getSourceLang(this));
         String trTitle = "auto".equals(Prefs.getSourceLang(this)) ? "ПЕРЕВОД" : "ПЕРЕВОД (" + langShort + ")";
         ActionCircle translateItem = makeCircleAction(R.drawable.ic_translate, trTitle, d, v -> startLiveScrollingTranslation());
