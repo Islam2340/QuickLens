@@ -93,17 +93,21 @@ public class TranslationHelper {
     public static void translateBlocks(Context ctx, List<OverlayView.TextBlockItem> blocks) {
         if (blocks == null || blocks.isEmpty()) return;
         String sourceLang = Prefs.getSourceLang(ctx);
-
-        // Определяем, можно ли перевести офлайн (английский или китайский)
+        boolean preferOffline = Prefs.isPreferOffline(ctx);
         String offlineLang = resolveOfflineLang(sourceLang, blocks);
-        if (offlineLang != null && isOfflineModelReady(offlineLang)) {
-            if (translateBlocksOffline(offlineLang, blocks)) {
-                return;
+
+        if (preferOffline) {
+            if (offlineLang != null && isOfflineModelReady(offlineLang)) {
+                if (translateBlocksOffline(offlineLang, blocks)) return;
+            }
+            batchTranslateOnline(sourceLang, blocks);
+        } else {
+            // По умолчанию: сначала качественный онлайн, а при отсутствии интернета — офлайн
+            if (batchTranslateOnline(sourceLang, blocks)) return;
+            if (offlineLang != null && isOfflineModelReady(offlineLang)) {
+                translateBlocksOffline(offlineLang, blocks);
             }
         }
-
-        // Иначе быстрый пакетный онлайн-перевод
-        batchTranslateOnline(sourceLang, blocks);
     }
 
     private static String resolveOfflineLang(String sourceLang, List<OverlayView.TextBlockItem> blocks) {
@@ -146,7 +150,7 @@ public class TranslationHelper {
         }
     }
 
-    private static void batchTranslateOnline(String sourceLang, List<OverlayView.TextBlockItem> blocks) {
+    private static boolean batchTranslateOnline(String sourceLang, List<OverlayView.TextBlockItem> blocks) {
         List<OverlayView.TextBlockItem> needTranslate = new ArrayList<>();
         StringBuilder joined = new StringBuilder();
         String sep = "\n###\n";
@@ -158,7 +162,7 @@ public class TranslationHelper {
                 needTranslate.add(item);
             }
         }
-        if (needTranslate.isEmpty()) return;
+        if (needTranslate.isEmpty()) return true;
 
         String sl = "zh".equals(sourceLang) ? "zh-CN" : sourceLang;
         String batchResult = translateSingleOnline(sl, joined.toString());
@@ -168,14 +172,19 @@ public class TranslationHelper {
                 for (int i = 0; i < needTranslate.size(); i++) {
                     needTranslate.get(i).translatedText = parts[i].trim();
                 }
-                return;
+                return true;
             }
         }
 
+        boolean anyOk = false;
         for (OverlayView.TextBlockItem item : needTranslate) {
             String res = translateSingleOnline(sl, item.originalText.replace("\n", " "));
-            item.translatedText = res != null ? res : item.originalText;
+            if (res != null) {
+                item.translatedText = res;
+                anyOk = true;
+            }
         }
+        return anyOk;
     }
 
     private static String translateSingleOnline(String sl, String text) {
@@ -183,8 +192,8 @@ public class TranslationHelper {
             String encoded = URLEncoder.encode(text, StandardCharsets.UTF_8.name());
             URL url = new URL("https://translate.googleapis.com/translate_a/single?client=gtx&sl=" + sl + "&tl=ru&dt=t&q=" + encoded);
             HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-            conn.setConnectTimeout(5000);
-            conn.setReadTimeout(5000);
+            conn.setConnectTimeout(4500);
+            conn.setReadTimeout(4500);
             conn.setRequestProperty("User-Agent", "Mozilla/5.0");
 
             try (BufferedReader br = new BufferedReader(new InputStreamReader(conn.getInputStream(), StandardCharsets.UTF_8))) {
