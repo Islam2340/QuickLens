@@ -33,7 +33,7 @@ public class OverlayView extends View {
         void onTextBlockTapped(TextBlockItem item);
         void onEmptyTapped();
         void onRegionCircled(Bitmap croppedBitmap);
-        void onBackGesture();
+        default void onBackGesture() {}
     }
 
     private Bitmap screenshot;
