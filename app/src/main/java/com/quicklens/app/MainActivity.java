@@ -69,7 +69,7 @@ public class MainActivity extends AppCompatActivity {
         root.addView(title);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("Настройки вызова, офлайн-перевода и нижних зон");
+        subtitle.setText("Настройки вызова, перевода и нижних зон");
         subtitle.setTextSize(14);
         subtitle.setTextColor(TEXT_SECONDARY);
         subtitle.setPadding(0, (int) (4 * d), 0, (int) (20 * d));
@@ -91,10 +91,17 @@ public class MainActivity extends AppCompatActivity {
         btnAcc.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
         root.addView(btnAcc);
 
-        // Карточка 1: Офлайн-переводчик (Английский и Китайский)
+        // Карточка 1: Переводчик (Онлайн / Офлайн)
         LinearLayout cardOffline = makeCard(d);
-        cardOffline.addView(makeSectionTitle("Офлайн-перевод на русский", d));
-        cardOffline.addView(makeSubHint("Скачайте словари (~30 МБ), чтобы перевод работал мгновенно и без интернета", d));
+        cardOffline.addView(makeSectionTitle("Перевод на русский (Онлайн / Офлайн)", d));
+        cardOffline.addView(makeSubHint("Онлайн-перевод точнее. Офлайн работает без интернета, если скачаны словари (~30 МБ).", d));
+
+        cardOffline.addView(makeCheck(
+                "Отдавать предпочтение офлайн-переводу",
+                Prefs.isPreferOffline(this),
+                (b) -> saveBool(Prefs.KEY_PREFER_OFFLINE, b),
+                d
+        ));
 
         btnEnModel = makeActionPill("Английский → Русский: проверка...", d);
         btnEnModel.setOnClickListener(v -> handleOfflineModelClick(TranslateLanguage.ENGLISH, "Английский", btnEnModel));
