@@ -90,8 +90,8 @@ public class ScreenTriggerService extends AccessibilityService {
     private static final long LONG_PRESS_MS = 450;
     private static final float MOVE_CANCEL_DP = 18f;
     private static final long DOUBLE_PRESS_WINDOW_MS = 380;
-    private static final long LIVE_DEBOUNCE_MS = 260;
-    private static final long LIVE_MIN_INTERVAL_MS = 550;
+    private static final long LIVE_DEBOUNCE_MS = 300;
+    private static final long LIVE_MIN_INTERVAL_MS = 1050;
 
     private long lastVolUpTime = 0;
     private long lastVolDownTime = 0;
@@ -811,7 +811,9 @@ public class ScreenTriggerService extends AccessibilityService {
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.WRAP_CONTENT,
                 WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                        | WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
                 PixelFormat.TRANSLUCENT
         );
         livePillParams.gravity = Gravity.BOTTOM | Gravity.END;
@@ -823,6 +825,12 @@ public class ScreenTriggerService extends AccessibilityService {
         final boolean[] moved = new boolean[1];
         liveControlPill.setOnTouchListener((v, event) -> {
             switch (event.getAction()) {
+                case MotionEvent.ACTION_OUTSIDE:
+                    if (liveTranslateActive) {
+                        if (liveTranslationView != null) liveTranslationView.clearBlocks();
+                        scheduleLiveTranslateCapture(550);
+                    }
+                    return false;
                 case MotionEvent.ACTION_DOWN:
                     startTouch[0] = event.getRawX();
                     startTouch[1] = event.getRawY();
@@ -912,6 +920,9 @@ public class ScreenTriggerService extends AccessibilityService {
                     liveCaptureInProgress = false;
                     if (liveControlPill != null) liveControlPill.setVisibility(View.VISIBLE);
                     if (liveTranslationView != null) liveTranslationView.setVisibility(View.VISIBLE);
+                    if (liveTranslateActive && errorCode == AccessibilityService.ERROR_TAKE_SCREENSHOT_INTERVAL_TIME_SHORT) {
+                        scheduleLiveTranslateCapture(450);
+                    }
                 }
             });
         }, 70);
