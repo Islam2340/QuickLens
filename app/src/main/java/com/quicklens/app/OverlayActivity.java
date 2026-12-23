@@ -22,6 +22,7 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
+import androidx.activity.OnBackPressedCallback;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.content.FileProvider;
 import androidx.core.view.WindowCompat;
@@ -67,6 +68,14 @@ public class OverlayActivity extends AppCompatActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
+        // Кнопка «Назад» просто закрывает оверлей и возвращает в предыдущее приложение
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                closeOverlay();
+            }
+        });
+
         WindowCompat.setDecorFitsSystemWindows(getWindow(), false);
         getWindow().getAttributes().layoutInDisplayCutoutMode =
                 WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
@@ -78,12 +87,17 @@ public class OverlayActivity extends AppCompatActivity {
 
         Bitmap screenshot = ScreenshotHolder.getBitmap();
         if (screenshot == null || screenshot.isRecycled()) {
-            finish();
+            closeOverlay();
             return;
         }
 
         buildUi(screenshot);
         runOcr(screenshot);
+    }
+
+    private void closeOverlay() {
+        finishAndRemoveTask();
+        overridePendingTransition(0, 0);
     }
 
     private void buildUi(Bitmap screenshot) {
@@ -115,7 +129,6 @@ public class OverlayActivity extends AppCompatActivity {
         });
         root.addView(overlayView);
 
-        // Нижний контейнер (Samsung Classic / One UI стиль)
         LinearLayout bottomContainer = new LinearLayout(this);
         bottomContainer.setOrientation(LinearLayout.VERTICAL);
         bottomContainer.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -129,7 +142,6 @@ public class OverlayActivity extends AppCompatActivity {
         bottomLp.rightMargin = (int) (18 * d);
         bottomContainer.setLayoutParams(bottomLp);
 
-        // Карточка выделенного текста (в том же стеклянном стиле)
         selectedTextBar = new LinearLayout(this);
         selectedTextBar.setOrientation(LinearLayout.VERTICAL);
         selectedTextBar.setBackground(makeGlassPanelBg(Color.parseColor("#D9161D28"), 20 * d, (int) (1.2f * d), Color.parseColor("#804FC3F7")));
@@ -177,7 +189,6 @@ public class OverlayActivity extends AppCompatActivity {
         selectedTextBar.setLayoutParams(selLp);
         bottomContainer.addView(selectedTextBar);
 
-        // Главная плавающая панель-пилюля (Вариант 1: Samsung Classic)
         LinearLayout mainPanel = new LinearLayout(this);
         mainPanel.setOrientation(LinearLayout.VERTICAL);
         mainPanel.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -194,7 +205,6 @@ public class OverlayActivity extends AppCompatActivity {
                 LinearLayout.LayoutParams.WRAP_CONTENT
         ));
 
-        // Подсказка сверху панели
         hintTextView = new TextView(this);
         hintTextView.setText("Обведите объект или нажмите на текст");
         hintTextView.setTextColor(Color.parseColor("#E2E8F0"));
@@ -203,7 +213,6 @@ public class OverlayActivity extends AppCompatActivity {
         hintTextView.setPadding(0, 0, 0, (int) (14 * d));
         mainPanel.addView(hintTextView);
 
-        // Ряд из 4 круглых кнопок
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         row.setGravity(Gravity.CENTER);
@@ -212,7 +221,6 @@ public class OverlayActivity extends AppCompatActivity {
                 LinearLayout.LayoutParams.WRAP_CONTENT
         ));
 
-        // 1. ОБВЕСТИ
         ActionCircle circleItem = makeCircleAction(R.drawable.ic_sparkle, "ОБВЕСТИ", d, v -> {
             overlayView.clearSelection();
             selectedTextBar.setVisibility(View.GONE);
@@ -222,21 +230,20 @@ public class OverlayActivity extends AppCompatActivity {
         circleModeBg = circleItem.circleBg;
         row.addView(circleItem.container);
 
-        // 2. ПЕРЕВОД
         ActionCircle translateItem = makeCircleAction(R.drawable.ic_translate, "ПЕРЕВОД", d, v -> toggleTranslation());
         translateCircleBg = translateItem.circleBg;
         translateLabel = translateItem.label;
         row.addView(translateItem.container);
 
-        // 3. НАСТРОЙКИ
         ActionCircle settingsItem = makeCircleAction(R.drawable.ic_settings, "НАСТРОЙКИ", d, v -> {
-            startActivity(new Intent(this, MainActivity.class));
-            finish();
+            Intent intent = new Intent(this, MainActivity.class);
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(intent);
+            closeOverlay();
         });
         row.addView(settingsItem.container);
 
-        // 4. ЗАКРЫТЬ
-        ActionCircle closeItem = makeCircleAction(R.drawable.ic_close, "ЗАКРЫТЬ", d, v -> finish());
+        ActionCircle closeItem = makeCircleAction(R.drawable.ic_close, "ЗАКРЫТЬ", d, v -> closeOverlay());
         row.addView(closeItem.container);
 
         mainPanel.addView(row);
@@ -250,11 +257,8 @@ public class OverlayActivity extends AppCompatActivity {
         final LinearLayout container;
         final FrameLayout circleBg;
         final TextView label;
-
         ActionCircle(LinearLayout container, FrameLayout circleBg, TextView label) {
-            this.container = container;
-            this.circleBg = circleBg;
-            this.label = label;
+            this.container = container; this.circleBg = circleBg; this.label = label;
         }
     }
 
@@ -262,27 +266,20 @@ public class OverlayActivity extends AppCompatActivity {
         LinearLayout item = new LinearLayout(this);
         item.setOrientation(LinearLayout.VERTICAL);
         item.setGravity(Gravity.CENTER_HORIZONTAL);
-        LinearLayout.LayoutParams itemLp = new LinearLayout.LayoutParams(
-                0,
-                LinearLayout.LayoutParams.WRAP_CONTENT,
-                1f
-        );
-        item.setLayoutParams(itemLp);
+        item.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         item.setClickable(true);
         item.setOnClickListener(clickListener);
 
         int size = (int) (46 * d);
         FrameLayout circle = new FrameLayout(this);
         circle.setBackground(makeCircleBg(Color.parseColor("#24FFFFFF"), false, d));
-        LinearLayout.LayoutParams circleLp = new LinearLayout.LayoutParams(size, size);
-        circle.setLayoutParams(circleLp);
+        circle.setLayoutParams(new LinearLayout.LayoutParams(size, size));
 
         ImageView icon = new ImageView(this);
         icon.setImageResource(iconRes);
         icon.setColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN);
         int iconSize = (int) (22 * d);
-        FrameLayout.LayoutParams iconLp = new FrameLayout.LayoutParams(iconSize, iconSize, Gravity.CENTER);
-        icon.setLayoutParams(iconLp);
+        icon.setLayoutParams(new FrameLayout.LayoutParams(iconSize, iconSize, Gravity.CENTER));
         circle.addView(icon);
 
         TextView label = new TextView(this);
@@ -296,7 +293,6 @@ public class OverlayActivity extends AppCompatActivity {
 
         item.addView(circle);
         item.addView(label);
-
         return new ActionCircle(item, circle, label);
     }
 
@@ -304,11 +300,7 @@ public class OverlayActivity extends AppCompatActivity {
         GradientDrawable bg = new GradientDrawable();
         bg.setShape(GradientDrawable.OVAL);
         bg.setColor(fillColor);
-        if (active) {
-            bg.setStroke((int) (1.3f * d), Color.parseColor("#4FC3F7"));
-        } else {
-            bg.setStroke((int) (0.8f * d), Color.parseColor("#33FFFFFF"));
-        }
+        bg.setStroke((int) ((active ? 1.3f : 0.8f) * d), Color.parseColor(active ? "#4FC3F7" : "#33FFFFFF"));
         return bg;
     }
 
@@ -316,9 +308,7 @@ public class OverlayActivity extends AppCompatActivity {
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(fillColor);
         bg.setCornerRadius(radius);
-        if (strokePx > 0) {
-            bg.setStroke(strokePx, strokeColor);
-        }
+        if (strokePx > 0) bg.setStroke(strokePx, strokeColor);
         return bg;
     }
 
@@ -335,6 +325,7 @@ public class OverlayActivity extends AppCompatActivity {
     }
 
     private void runOcr(Bitmap bitmap) {
+        int statusBarSkipPx = (int) (36 * getResources().getDisplayMetrics().density);
         TextRecognizer recognizer = TextRecognition.getClient(
                 new ChineseTextRecognizerOptions.Builder().build());
         InputImage image = InputImage.fromBitmap(bitmap, 0);
@@ -344,17 +335,18 @@ public class OverlayActivity extends AppCompatActivity {
                     synchronized (mlKitBlocks) {
                         mlKitBlocks.clear();
                         for (Text.TextBlock block : result.getTextBlocks()) {
-                            if (block.getBoundingBox() != null && !block.getText().trim().isEmpty()) {
-                                mlKitBlocks.add(new OverlayView.TextBlockItem(block.getText(), block.getBoundingBox()));
+                            Rect box = block.getBoundingBox();
+                            if (box != null && box.bottom > statusBarSkipPx && !block.getText().trim().isEmpty()) {
+                                mlKitBlocks.add(new OverlayView.TextBlockItem(block.getText().trim(), box));
                             }
                         }
                         overlayView.setTextBlocks(new ArrayList<>(mlKitBlocks));
                     }
-                    runCyrillicOcr(bitmap);
+                    runCyrillicOcr(bitmap, statusBarSkipPx);
                 });
     }
 
-    private void runCyrillicOcr(Bitmap bitmap) {
+    private void runCyrillicOcr(Bitmap bitmap, int statusBarSkipPx) {
         executor.execute(() -> {
             try {
                 File tessDir = new File(getFilesDir(), "tessdata");
@@ -382,11 +374,13 @@ public class OverlayActivity extends AppCompatActivity {
                 if (it != null) {
                     it.begin();
                     do {
+                        float conf = it.confidence(TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE);
                         String line = it.getUTF8Text(TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE);
                         Rect rect = it.getBoundingRect(TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE);
-                        if (line != null && rect != null) {
+                        // Принимаем кириллицу только при высокой уверенности, чтобы не портить английский текст
+                        if (conf >= 75f && line != null && rect != null && rect.bottom > statusBarSkipPx) {
                             String trimmed = line.trim();
-                            if (!trimmed.isEmpty() && containsCyrillic(trimmed)) {
+                            if (isCleanCyrillic(trimmed)) {
                                 rusBlocks.add(new OverlayView.TextBlockItem(trimmed, rect));
                             }
                         }
@@ -409,18 +403,26 @@ public class OverlayActivity extends AppCompatActivity {
                             if (!overlapsRus) merged.add(ml);
                         }
                     }
-                    runOnUiThread(() -> overlayView.setTextBlocks(merged));
+                    runOnUiThread(() -> {
+                        if (!overlayView.isShowTranslation()) {
+                            overlayView.setTextBlocks(merged);
+                        }
+                    });
                 }
             } catch (Exception ignored) {}
         });
     }
 
-    private boolean containsCyrillic(String s) {
+    private boolean isCleanCyrillic(String s) {
+        if (s.length() < 2) return false;
+        int cyr = 0, total = 0;
         for (int i = 0; i < s.length(); i++) {
             char c = s.charAt(i);
-            if ((c >= 'А' && c <= 'я') || c == 'Ё' || c == 'ё') return true;
+            if (Character.isWhitespace(c)) continue;
+            total++;
+            if ((c >= 'А' && c <= 'я') || c == 'Ё' || c == 'ё') cyr++;
         }
-        return false;
+        return total > 0 && ((float) cyr / total) >= 0.65f;
     }
 
     private void toggleTranslation() {
@@ -435,24 +437,25 @@ public class OverlayActivity extends AppCompatActivity {
             return;
         }
 
-        List<OverlayView.TextBlockItem> blocks = overlayView.getTextBlocks();
+        // Для перевода всегда используем чистые блоки ML Kit (без искажений от русского Tesseract)
+        List<OverlayView.TextBlockItem> blocks;
+        synchronized (mlKitBlocks) {
+            blocks = new ArrayList<>(mlKitBlocks);
+        }
         if (blocks.isEmpty()) {
             Toast.makeText(this, "Текст на экране не найден", Toast.LENGTH_SHORT).show();
             return;
         }
 
         isTranslating = true;
-        hintTextView.setText("Переводим текст на экране...");
+        hintTextView.setText("Переводим экран...");
         translateCircleBg.setBackground(makeCircleBg(Color.parseColor("#4D4FC3F7"), true, d));
 
         executor.execute(() -> {
-            for (OverlayView.TextBlockItem item : blocks) {
-                if (item.translatedText == null) {
-                    item.translatedText = translateToRussian(item.originalText);
-                }
-            }
+            batchTranslateToRussian(blocks);
             runOnUiThread(() -> {
                 isTranslating = false;
+                overlayView.setTextBlocks(blocks);
                 translateLabel.setText("ОРИГИНАЛ");
                 hintTextView.setText("Экран переведён • нажмите на блок для копирования");
                 overlayView.setShowTranslation(true);
@@ -460,7 +463,44 @@ public class OverlayActivity extends AppCompatActivity {
         });
     }
 
-    private String translateToRussian(String text) {
+    private void batchTranslateToRussian(List<OverlayView.TextBlockItem> blocks) {
+        List<OverlayView.TextBlockItem> needTranslate = new ArrayList<>();
+        StringBuilder joined = new StringBuilder();
+        String sep = "
+###
+";
+
+        for (OverlayView.TextBlockItem item : blocks) {
+            if (item.translatedText == null) {
+                if (needTranslate.size() > 0) joined.append(sep);
+                joined.append(item.originalText.replace("
+", " "));
+                needTranslate.add(item);
+            }
+        }
+        if (needTranslate.isEmpty()) return;
+
+        // 1 быстрый пакетный запрос вместо десятков отдельных
+        String batchResult = translateSingleText(joined.toString());
+        if (batchResult != null) {
+            String[] parts = batchResult.split("\s*###\s*");
+            if (parts.length == needTranslate.size()) {
+                for (int i = 0; i < needTranslate.size(); i++) {
+                    needTranslate.get(i).translatedText = parts[i].trim();
+                }
+                return;
+            }
+        }
+
+        // Запасной вариант, если разделитель сбился
+        for (OverlayView.TextBlockItem item : needTranslate) {
+            String res = translateSingleText(item.originalText.replace("
+", " "));
+            item.translatedText = res != null ? res : item.originalText;
+        }
+    }
+
+    private String translateSingleText(String text) {
         try {
             String encoded = URLEncoder.encode(text, StandardCharsets.UTF_8.name());
             URL url = new URL("https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=ru&dt=t&q=" + encoded);
@@ -483,7 +523,7 @@ public class OverlayActivity extends AppCompatActivity {
                 return translated.toString();
             }
         } catch (Exception e) {
-            return text;
+            return null;
         }
     }
 
@@ -498,8 +538,10 @@ public class OverlayActivity extends AppCompatActivity {
     private void searchWeb(String query) {
         try {
             String url = "https://www.google.com/search?q=" + URLEncoder.encode(query, "UTF-8");
-            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
-            finish();
+            Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(url));
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+            closeOverlay();
         } catch (Exception ignored) {}
     }
 
@@ -522,11 +564,11 @@ public class OverlayActivity extends AppCompatActivity {
                 direct.setType("image/jpeg");
                 direct.putExtra(Intent.EXTRA_STREAM, uri);
                 direct.setPackage(pkg);
-                direct.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                direct.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
                 if (direct.resolveActivity(pm) != null) {
                     grantUriPermission(pkg, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
                     startActivity(direct);
-                    finish();
+                    closeOverlay();
                     return;
                 }
             }
@@ -534,9 +576,9 @@ public class OverlayActivity extends AppCompatActivity {
             Intent fallback = new Intent(Intent.ACTION_SEND);
             fallback.setType("image/jpeg");
             fallback.putExtra(Intent.EXTRA_STREAM, uri);
-            fallback.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            fallback.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
             startActivity(Intent.createChooser(fallback, "Найти по фото"));
-            finish();
+            closeOverlay();
         } catch (Exception e) {
             Toast.makeText(this, "Ошибка отправки фото", Toast.LENGTH_SHORT).show();
         }
