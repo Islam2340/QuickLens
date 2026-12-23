@@ -466,15 +466,12 @@ public class OverlayActivity extends AppCompatActivity {
     private void batchTranslateToRussian(List<OverlayView.TextBlockItem> blocks) {
         List<OverlayView.TextBlockItem> needTranslate = new ArrayList<>();
         StringBuilder joined = new StringBuilder();
-        String sep = "
-###
-";
+        String sep = "\n###\n";
 
         for (OverlayView.TextBlockItem item : blocks) {
             if (item.translatedText == null) {
                 if (needTranslate.size() > 0) joined.append(sep);
-                joined.append(item.originalText.replace("
-", " "));
+                joined.append(item.originalText.replace("\n", " "));
                 needTranslate.add(item);
             }
         }
@@ -494,8 +491,7 @@ public class OverlayActivity extends AppCompatActivity {
 
         // Запасной вариант, если разделитель сбился
         for (OverlayView.TextBlockItem item : needTranslate) {
-            String res = translateSingleText(item.originalText.replace("
-", " "));
+            String res = translateSingleText(item.originalText.replace("\n", " "));
             item.translatedText = res != null ? res : item.originalText;
         }
     }
