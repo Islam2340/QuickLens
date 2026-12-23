@@ -91,6 +91,12 @@ public class MainActivity extends AppCompatActivity {
         btnAcc.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
         root.addView(btnAcc);
 
+        // Быстрый переключатель подсветки зон в самом верху
+        LinearLayout cardVisibleTop = makeCard(d);
+        CheckBox cbVisible = makeCheck("Подсветить все активные зоны", Prefs.isZoneVisible(this), (b) -> saveBool(Prefs.KEY_ZONE_VISIBLE, b), d);
+        cardVisibleTop.addView(cbVisible);
+        root.addView(cardVisibleTop);
+
         // Карточка 1: Переводчик (Онлайн / Офлайн)
         LinearLayout cardOffline = makeCard(d);
         cardOffline.addView(makeSectionTitle("Перевод на русский (Онлайн / Офлайн)", d));
@@ -129,9 +135,6 @@ public class MainActivity extends AppCompatActivity {
         cardZone.addView(makeSectionTitle("Центральная зона (голубая)", d));
         addSizeSliders(cardZone, Prefs.getZoneWidthDp(this), Prefs.getZoneHeightDp(this),
                 60, 200, Prefs.KEY_ZONE_WIDTH, Prefs.KEY_ZONE_HEIGHT, d);
-        CheckBox cbVisible = makeCheck("Подсветить все активные зоны", Prefs.isZoneVisible(this), (b) -> saveBool(Prefs.KEY_ZONE_VISIBLE, b), d);
-        cbVisible.setPadding((int) (6 * d), (int) (12 * d), 0, 0);
-        cardZone.addView(cbVisible);
         root.addView(cardZone);
 
         // Карточка 4: Левая нижняя зона
