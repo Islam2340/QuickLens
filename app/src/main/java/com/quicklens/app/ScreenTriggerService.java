@@ -948,8 +948,8 @@ public class ScreenTriggerService extends AccessibilityService {
 
     private boolean isSameOrUntranslated(String orig, String trans) {
         if (trans == null || trans.trim().isEmpty()) return true;
-        String a = orig.replaceAll("[^\p{L}\p{N}]", "").toLowerCase();
-        String b = trans.replaceAll("[^\p{L}\p{N}]", "").toLowerCase();
+        String a = orig.replaceAll("[^\\p{L}\\p{N}]", "").toLowerCase();
+        String b = trans.replaceAll("[^\\p{L}\\p{N}]", "").toLowerCase();
         if (a.isEmpty() || a.equals(b)) return true;
         // Если в «переводе» вообще нет кириллицы и нет цифр-единиц — скорее всего это имя/бренд или непереведённый мусор
         boolean hasCyr = false;
