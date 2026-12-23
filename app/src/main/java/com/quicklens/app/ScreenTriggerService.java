@@ -289,6 +289,15 @@ public class ScreenTriggerService extends AccessibilityService {
                 selectedTextBar.setVisibility(View.GONE);
                 searchImageDirectly(croppedBitmap);
             }
+
+            @Override
+            public void onBackGesture() {
+                if (langPickerOverlay != null && langPickerOverlay.getVisibility() == View.VISIBLE) {
+                    langPickerOverlay.setVisibility(View.GONE);
+                } else {
+                    closeStaticOverlay();
+                }
+            }
         });
         staticOverlayRoot.addView(overlayView);
 
