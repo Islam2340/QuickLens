@@ -73,7 +73,7 @@ public class LiveTranslationView extends View {
             );
 
             bgFillPaint.setColor(item.bgColor);
-            float pad = 5f;
+            float pad = 8f;
             RectF padded = new RectF(
                     Math.max(0, viewRect.left - pad),
                     Math.max(0, viewRect.top - pad),
