@@ -31,6 +31,7 @@ public class OverlayView extends View {
 
     public interface OnInteractionListener {
         void onTextBlockTapped(TextBlockItem item);
+        void onEmptyTapped();
         void onRegionCircled(Bitmap croppedBitmap);
     }
 
@@ -55,13 +56,13 @@ public class OverlayView extends View {
     public OverlayView(Context context) {
         super(context);
 
-        boxPaint.setColor(Color.argb(45, 255, 255, 255));
+        boxPaint.setColor(Color.argb(42, 255, 255, 255));
         boxPaint.setStyle(Paint.Style.FILL);
 
-        selectedBoxPaint.setColor(Color.argb(110, 66, 133, 244));
+        selectedBoxPaint.setColor(Color.argb(110, 79, 195, 247));
         selectedBoxPaint.setStyle(Paint.Style.FILL);
 
-        lassoGlowPaint.setColor(Color.argb(110, 66, 133, 244));
+        lassoGlowPaint.setColor(Color.argb(125, 79, 195, 247));
         lassoGlowPaint.setStyle(Paint.Style.STROKE);
         lassoGlowPaint.setStrokeWidth(26f);
         lassoGlowPaint.setStrokeCap(Paint.Cap.ROUND);
@@ -69,7 +70,7 @@ public class OverlayView extends View {
 
         lassoPaint.setColor(Color.WHITE);
         lassoPaint.setStyle(Paint.Style.STROKE);
-        lassoPaint.setStrokeWidth(10f);
+        lassoPaint.setStrokeWidth(9f);
         lassoPaint.setStrokeCap(Paint.Cap.ROUND);
         lassoPaint.setStrokeJoin(Paint.Join.ROUND);
 
@@ -89,6 +90,11 @@ public class OverlayView extends View {
 
     public List<TextBlockItem> getTextBlocks() {
         return textBlocks;
+    }
+
+    public void clearSelection() {
+        selectedBlock = null;
+        invalidate();
     }
 
     public void setShowTranslation(boolean show) {
@@ -236,6 +242,7 @@ public class OverlayView extends View {
         }
         selectedBlock = null;
         invalidate();
+        if (listener != null) listener.onEmptyTapped();
     }
 
     private void cropAndEmit(RectF viewBounds) {
