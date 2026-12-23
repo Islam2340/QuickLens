@@ -7,7 +7,9 @@ import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.PorterDuff;
 import android.graphics.Rect;
+import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
@@ -16,6 +18,7 @@ import android.view.View;
 import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -51,7 +54,11 @@ public class OverlayActivity extends AppCompatActivity {
     private OverlayView overlayView;
     private LinearLayout selectedTextBar;
     private TextView selectedTextPreview;
-    private Button btnTranslate;
+    private TextView hintTextView;
+    private FrameLayout translateCircleBg;
+    private TextView translateLabel;
+    private FrameLayout circleModeBg;
+    private boolean isTranslating = false;
     private String currentSelectedText = "";
     private final ExecutorService executor = Executors.newFixedThreadPool(2);
     private final List<OverlayView.TextBlockItem> mlKitBlocks = new ArrayList<>();
@@ -96,6 +103,11 @@ public class OverlayActivity extends AppCompatActivity {
             }
 
             @Override
+            public void onEmptyTapped() {
+                selectedTextBar.setVisibility(View.GONE);
+            }
+
+            @Override
             public void onRegionCircled(Bitmap croppedBitmap) {
                 selectedTextBar.setVisibility(View.GONE);
                 searchImageDirectly(croppedBitmap);
@@ -103,6 +115,7 @@ public class OverlayActivity extends AppCompatActivity {
         });
         root.addView(overlayView);
 
+        // Нижний контейнер (Samsung Classic / One UI стиль)
         LinearLayout bottomContainer = new LinearLayout(this);
         bottomContainer.setOrientation(LinearLayout.VERTICAL);
         bottomContainer.setGravity(Gravity.CENTER_HORIZONTAL);
@@ -111,29 +124,47 @@ public class OverlayActivity extends AppCompatActivity {
                 FrameLayout.LayoutParams.WRAP_CONTENT,
                 Gravity.BOTTOM
         );
-        bottomLp.bottomMargin = (int) (28 * d);
-        bottomLp.leftMargin = (int) (16 * d);
-        bottomLp.rightMargin = (int) (16 * d);
+        bottomLp.bottomMargin = (int) (26 * d);
+        bottomLp.leftMargin = (int) (18 * d);
+        bottomLp.rightMargin = (int) (18 * d);
         bottomContainer.setLayoutParams(bottomLp);
 
+        // Карточка выделенного текста (в том же стеклянном стиле)
         selectedTextBar = new LinearLayout(this);
         selectedTextBar.setOrientation(LinearLayout.VERTICAL);
-        selectedTextBar.setBackground(makePillBg(Color.argb(230, 28, 28, 30), 18 * d));
-        int p = (int) (12 * d);
-        selectedTextBar.setPadding(p, p, p, p);
+        selectedTextBar.setBackground(makeGlassPanelBg(Color.parseColor("#D9161D28"), 20 * d, (int) (1.2f * d), Color.parseColor("#804FC3F7")));
+        int sp = (int) (14 * d);
+        selectedTextBar.setPadding(sp, (int) (12 * d), sp, (int) (10 * d));
         selectedTextBar.setVisibility(View.GONE);
 
         selectedTextPreview = new TextView(this);
-        selectedTextPreview.setTextColor(Color.WHITE);
+        selectedTextPreview.setTextColor(Color.parseColor("#F1F5F9"));
+        selectedTextPreview.setTextSize(14);
         selectedTextPreview.setMaxLines(3);
+        selectedTextPreview.setPadding(0, 0, 0, (int) (10 * d));
         selectedTextBar.addView(selectedTextPreview);
 
         LinearLayout textActions = new LinearLayout(this);
         textActions.setOrientation(LinearLayout.HORIZONTAL);
-        Button btnCopy = makeActionButton("Копировать");
+        textActions.setGravity(Gravity.END);
+
+        Button btnCopy = makeMiniPillButton("Копировать", Color.parseColor("#2AFFFFFF"), d);
         btnCopy.setOnClickListener(v -> copyToClipboard(currentSelectedText));
-        Button btnSearchText = makeActionButton("Найти в Google");
+        LinearLayout.LayoutParams copyLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                (int) (36 * d)
+        );
+        copyLp.rightMargin = (int) (8 * d);
+        btnCopy.setLayoutParams(copyLp);
+
+        Button btnSearchText = makeMiniPillButton("Найти в Google", Color.parseColor("#4FC3F7"), d);
+        btnSearchText.setTextColor(Color.parseColor("#0B111A"));
+        btnSearchText.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                (int) (36 * d)
+        ));
         btnSearchText.setOnClickListener(v -> searchWeb(currentSelectedText));
+
         textActions.addView(btnCopy);
         textActions.addView(btnSearchText);
         selectedTextBar.addView(textActions);
@@ -142,55 +173,168 @@ public class OverlayActivity extends AppCompatActivity {
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT
         );
-        selLp.bottomMargin = (int) (10 * d);
+        selLp.bottomMargin = (int) (12 * d);
         selectedTextBar.setLayoutParams(selLp);
         bottomContainer.addView(selectedTextBar);
 
-        LinearLayout toolbar = new LinearLayout(this);
-        toolbar.setOrientation(LinearLayout.HORIZONTAL);
-        toolbar.setGravity(Gravity.CENTER);
-        toolbar.setBackground(makePillBg(Color.argb(220, 20, 20, 22), 28 * d));
-        toolbar.setPadding((int) (12 * d), (int) (6 * d), (int) (12 * d), (int) (6 * d));
+        // Главная плавающая панель-пилюля (Вариант 1: Samsung Classic)
+        LinearLayout mainPanel = new LinearLayout(this);
+        mainPanel.setOrientation(LinearLayout.VERTICAL);
+        mainPanel.setGravity(Gravity.CENTER_HORIZONTAL);
+        mainPanel.setBackground(makeGlassPanelBg(
+                Color.parseColor("#CC1B2230"),
+                24 * d,
+                (int) (1.3f * d),
+                Color.parseColor("#994FC3F7")
+        ));
+        mainPanel.setElevation(12 * d);
+        mainPanel.setPadding((int) (14 * d), (int) (14 * d), (int) (14 * d), (int) (14 * d));
+        mainPanel.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        ));
 
-        btnTranslate = makeActionButton("Перевести");
-        btnTranslate.setOnClickListener(v -> toggleTranslation());
+        // Подсказка сверху панели
+        hintTextView = new TextView(this);
+        hintTextView.setText("Обведите объект или нажмите на текст");
+        hintTextView.setTextColor(Color.parseColor("#E2E8F0"));
+        hintTextView.setTextSize(13);
+        hintTextView.setGravity(Gravity.CENTER);
+        hintTextView.setPadding(0, 0, 0, (int) (14 * d));
+        mainPanel.addView(hintTextView);
 
-        Button btnSettings = makeActionButton("Настройки");
-        btnSettings.setOnClickListener(v -> {
+        // Ряд из 4 круглых кнопок
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER);
+        row.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+        ));
+
+        // 1. ОБВЕСТИ
+        ActionCircle circleItem = makeCircleAction(R.drawable.ic_sparkle, "ОБВЕСТИ", d, v -> {
+            overlayView.clearSelection();
+            selectedTextBar.setVisibility(View.GONE);
+            hintTextView.setText("Проведите пальцем вокруг нужного объекта");
+            circleModeBg.setBackground(makeCircleBg(Color.parseColor("#4D4FC3F7"), true, d));
+        });
+        circleModeBg = circleItem.circleBg;
+        row.addView(circleItem.container);
+
+        // 2. ПЕРЕВОД
+        ActionCircle translateItem = makeCircleAction(R.drawable.ic_translate, "ПЕРЕВОД", d, v -> toggleTranslation());
+        translateCircleBg = translateItem.circleBg;
+        translateLabel = translateItem.label;
+        row.addView(translateItem.container);
+
+        // 3. НАСТРОЙКИ
+        ActionCircle settingsItem = makeCircleAction(R.drawable.ic_settings, "НАСТРОЙКИ", d, v -> {
             startActivity(new Intent(this, MainActivity.class));
             finish();
         });
+        row.addView(settingsItem.container);
 
-        Button btnClose = makeActionButton("Закрыть");
-        btnClose.setOnClickListener(v -> finish());
+        // 4. ЗАКРЫТЬ
+        ActionCircle closeItem = makeCircleAction(R.drawable.ic_close, "ЗАКРЫТЬ", d, v -> finish());
+        row.addView(closeItem.container);
 
-        toolbar.addView(btnTranslate);
-        toolbar.addView(btnSettings);
-        toolbar.addView(btnClose);
-        bottomContainer.addView(toolbar);
+        mainPanel.addView(row);
+        bottomContainer.addView(mainPanel);
 
         root.addView(bottomContainer);
         setContentView(root);
     }
 
-    private Button makeActionButton(String title) {
-        Button btn = new Button(this);
-        btn.setText(title);
-        btn.setAllCaps(false);
-        btn.setTextColor(Color.WHITE);
-        btn.setBackgroundColor(Color.TRANSPARENT);
-        return btn;
+    private static class ActionCircle {
+        final LinearLayout container;
+        final FrameLayout circleBg;
+        final TextView label;
+
+        ActionCircle(LinearLayout container, FrameLayout circleBg, TextView label) {
+            this.container = container;
+            this.circleBg = circleBg;
+            this.label = label;
+        }
     }
 
-    private GradientDrawable makePillBg(int color, float radius) {
+    private ActionCircle makeCircleAction(int iconRes, String title, float d, View.OnClickListener clickListener) {
+        LinearLayout item = new LinearLayout(this);
+        item.setOrientation(LinearLayout.VERTICAL);
+        item.setGravity(Gravity.CENTER_HORIZONTAL);
+        LinearLayout.LayoutParams itemLp = new LinearLayout.LayoutParams(
+                0,
+                LinearLayout.LayoutParams.WRAP_CONTENT,
+                1f
+        );
+        item.setLayoutParams(itemLp);
+        item.setClickable(true);
+        item.setOnClickListener(clickListener);
+
+        int size = (int) (46 * d);
+        FrameLayout circle = new FrameLayout(this);
+        circle.setBackground(makeCircleBg(Color.parseColor("#24FFFFFF"), false, d));
+        LinearLayout.LayoutParams circleLp = new LinearLayout.LayoutParams(size, size);
+        circle.setLayoutParams(circleLp);
+
+        ImageView icon = new ImageView(this);
+        icon.setImageResource(iconRes);
+        icon.setColorFilter(Color.WHITE, PorterDuff.Mode.SRC_IN);
+        int iconSize = (int) (22 * d);
+        FrameLayout.LayoutParams iconLp = new FrameLayout.LayoutParams(iconSize, iconSize, Gravity.CENTER);
+        icon.setLayoutParams(iconLp);
+        circle.addView(icon);
+
+        TextView label = new TextView(this);
+        label.setText(title);
+        label.setTextColor(Color.parseColor("#CBD5E1"));
+        label.setTextSize(9.5f);
+        label.setTypeface(Typeface.DEFAULT_BOLD);
+        label.setGravity(Gravity.CENTER);
+        label.setSingleLine(true);
+        label.setPadding(0, (int) (6 * d), 0, 0);
+
+        item.addView(circle);
+        item.addView(label);
+
+        return new ActionCircle(item, circle, label);
+    }
+
+    private GradientDrawable makeCircleBg(int fillColor, boolean active, float d) {
         GradientDrawable bg = new GradientDrawable();
-        bg.setColor(color);
-        bg.setCornerRadius(radius);
+        bg.setShape(GradientDrawable.OVAL);
+        bg.setColor(fillColor);
+        if (active) {
+            bg.setStroke((int) (1.3f * d), Color.parseColor("#4FC3F7"));
+        } else {
+            bg.setStroke((int) (0.8f * d), Color.parseColor("#33FFFFFF"));
+        }
         return bg;
     }
 
+    private GradientDrawable makeGlassPanelBg(int fillColor, float radius, int strokePx, int strokeColor) {
+        GradientDrawable bg = new GradientDrawable();
+        bg.setColor(fillColor);
+        bg.setCornerRadius(radius);
+        if (strokePx > 0) {
+            bg.setStroke(strokePx, strokeColor);
+        }
+        return bg;
+    }
+
+    private Button makeMiniPillButton(String title, int bgColor, float d) {
+        Button btn = new Button(this);
+        btn.setText(title);
+        btn.setAllCaps(false);
+        btn.setTextSize(13);
+        btn.setTypeface(Typeface.DEFAULT_BOLD);
+        btn.setTextColor(Color.WHITE);
+        btn.setPadding((int) (14 * d), 0, (int) (14 * d), 0);
+        btn.setBackground(makeGlassPanelBg(bgColor, 18 * d, 0, 0));
+        return btn;
+    }
+
     private void runOcr(Bitmap bitmap) {
-        // 1. ML Kit (латиница + китайский)
         TextRecognizer recognizer = TextRecognition.getClient(
                 new ChineseTextRecognizerOptions.Builder().build());
         InputImage image = InputImage.fromBitmap(bitmap, 0);
@@ -206,7 +350,6 @@ public class OverlayActivity extends AppCompatActivity {
                         }
                         overlayView.setTextBlocks(new ArrayList<>(mlKitBlocks));
                     }
-                    // 2. Tesseract (кириллица) поверх/в дополнение
                     runCyrillicOcr(bitmap);
                 });
     }
@@ -281,9 +424,14 @@ public class OverlayActivity extends AppCompatActivity {
     }
 
     private void toggleTranslation() {
+        if (isTranslating) return;
+        float d = getResources().getDisplayMetrics().density;
+
         if (overlayView.isShowTranslation()) {
             overlayView.setShowTranslation(false);
-            btnTranslate.setText("Перевести");
+            translateCircleBg.setBackground(makeCircleBg(Color.parseColor("#24FFFFFF"), false, d));
+            translateLabel.setText("ПЕРЕВОД");
+            hintTextView.setText("Обведите объект или нажмите на текст");
             return;
         }
 
@@ -293,8 +441,9 @@ public class OverlayActivity extends AppCompatActivity {
             return;
         }
 
-        btnTranslate.setText("Перевод...");
-        btnTranslate.setEnabled(false);
+        isTranslating = true;
+        hintTextView.setText("Переводим текст на экране...");
+        translateCircleBg.setBackground(makeCircleBg(Color.parseColor("#4D4FC3F7"), true, d));
 
         executor.execute(() -> {
             for (OverlayView.TextBlockItem item : blocks) {
@@ -303,8 +452,9 @@ public class OverlayActivity extends AppCompatActivity {
                 }
             }
             runOnUiThread(() -> {
-                btnTranslate.setEnabled(true);
-                btnTranslate.setText("Оригинал");
+                isTranslating = false;
+                translateLabel.setText("ОРИГИНАЛ");
+                hintTextView.setText("Экран переведён • нажмите на блок для копирования");
                 overlayView.setShowTranslation(true);
             });
         });
@@ -381,7 +531,6 @@ public class OverlayActivity extends AppCompatActivity {
                 }
             }
 
-            // Запасной вариант, если Google Lens / Google не установлены
             Intent fallback = new Intent(Intent.ACTION_SEND);
             fallback.setType("image/jpeg");
             fallback.putExtra(Intent.EXTRA_STREAM, uri);
