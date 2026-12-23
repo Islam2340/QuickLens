@@ -1,7 +1,10 @@
 package com.quicklens.app;
 
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
 import android.content.res.ColorStateList;
 import android.graphics.Color;
 import android.graphics.Typeface;
@@ -18,6 +21,9 @@ import android.widget.SeekBar;
 import android.widget.TextView;
 import androidx.appcompat.app.AppCompatActivity;
 import androidx.core.widget.CompoundButtonCompat;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 
 public class MainActivity extends AppCompatActivity {
 
@@ -47,7 +53,6 @@ public class MainActivity extends AppCompatActivity {
         root.setPadding(pad, (int) (28 * d), pad, (int) (32 * d));
         scroll.addView(root);
 
-        // Заголовок
         TextView title = new TextView(this);
         title.setText("QuickLens");
         title.setTextSize(26);
@@ -56,13 +61,12 @@ public class MainActivity extends AppCompatActivity {
         root.addView(title);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("Настройки вызова и нижней зоны");
+        subtitle.setText("Настройки вызова, нижних зон и быстрого запуска");
         subtitle.setTextSize(14);
         subtitle.setTextColor(TEXT_SECONDARY);
         subtitle.setPadding(0, (int) (4 * d), 0, (int) (20 * d));
         root.addView(subtitle);
 
-        // Кнопка включения службы
         Button btnAcc = new Button(this);
         btnAcc.setText("Открыть Специальные возможности");
         btnAcc.setAllCaps(false);
@@ -79,59 +83,45 @@ public class MainActivity extends AppCompatActivity {
         btnAcc.setOnClickListener(v -> startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)));
         root.addView(btnAcc);
 
-        // Карточка 1: Способы вызова
+        // Карточка 1: Способы вызова QuickLens
         LinearLayout cardTriggers = makeCard(d);
-        cardTriggers.addView(makeSectionTitle("Способы вызова", d));
+        cardTriggers.addView(makeSectionTitle("Способы вызова QuickLens", d));
         cardTriggers.addView(makeSubHint("Можно включить сразу несколько вариантов", d));
-
         cardTriggers.addView(makeCheck("Удержание внизу по центру", Prefs.isZoneEnabled(this), (b) -> saveBool(Prefs.KEY_ZONE_ENABLED, b), d));
         cardTriggers.addView(makeCheck("Двойное нажатие Громкость +", Prefs.isVolUpDouble(this), (b) -> saveBool(Prefs.KEY_VOL_UP_DOUBLE, b), d));
         cardTriggers.addView(makeCheck("Двойное нажатие Громкость –", Prefs.isVolDownDouble(this), (b) -> saveBool(Prefs.KEY_VOL_DOWN_DOUBLE, b), d));
         cardTriggers.addView(makeCheck("Одновременно Громкость + и –", Prefs.isVolBoth(this), (b) -> saveBool(Prefs.KEY_VOL_BOTH, b), d));
         root.addView(cardTriggers);
 
-        // Карточка 2: Настройка нижней зоны
+        // Карточка 2: Центральная зона
         LinearLayout cardZone = makeCard(d);
-        cardZone.addView(makeSectionTitle("Нижняя зона нажатия", d));
-
-        int curW = Prefs.getZoneWidthDp(this);
-        TextView tvWidth = makeLabel("Ширина зоны: " + curW + " dp", d);
-        cardZone.addView(tvWidth);
-
-        SeekBar sbWidth = makeSeekBar(200, Math.max(0, curW - 60), d);
-        sbWidth.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                int val = 60 + progress;
-                tvWidth.setText("Ширина зоны: " + val + " dp");
-                saveInt(Prefs.KEY_ZONE_WIDTH, val);
-            }
-            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
-            @Override public void onStopTrackingTouch(SeekBar seekBar) {}
-        });
-        cardZone.addView(sbWidth);
-
-        int curH = Prefs.getZoneHeightDp(this);
-        TextView tvHeight = makeLabel("Высота зоны: " + curH + " dp", d);
-        tvHeight.setPadding(0, (int) (14 * d), 0, (int) (4 * d));
-        cardZone.addView(tvHeight);
-
-        SeekBar sbHeight = makeSeekBar(50, Math.max(0, curH - 16), d);
-        sbHeight.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
-            @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
-                int val = 16 + progress;
-                tvHeight.setText("Высота зоны: " + val + " dp");
-                saveInt(Prefs.KEY_ZONE_HEIGHT, val);
-            }
-            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
-            @Override public void onStopTrackingTouch(SeekBar seekBar) {}
-        });
-        cardZone.addView(sbHeight);
-
-        CheckBox cbVisible = makeCheck("Подсветить зону (для проверки границ)", Prefs.isZoneVisible(this), (b) -> saveBool(Prefs.KEY_ZONE_VISIBLE, b), d);
+        cardZone.addView(makeSectionTitle("Центральная зона (голубая)", d));
+        addSizeSliders(cardZone, Prefs.getZoneWidthDp(this), Prefs.getZoneHeightDp(this),
+                60, 200, Prefs.KEY_ZONE_WIDTH, Prefs.KEY_ZONE_HEIGHT, d);
+        CheckBox cbVisible = makeCheck("Подсветить все активные зоны", Prefs.isZoneVisible(this), (b) -> saveBool(Prefs.KEY_ZONE_VISIBLE, b), d);
         cbVisible.setPadding((int) (6 * d), (int) (12 * d), 0, 0);
         cardZone.addView(cbVisible);
-
         root.addView(cardZone);
+
+        // Карточка 3: Левая нижняя зона
+        root.addView(makeCornerZoneCard(
+                "Левая нижняя зона (зелёная)",
+                Prefs.isLeftEnabled(this), Prefs.KEY_LEFT_ENABLED,
+                Prefs.getLeftWidthDp(this), Prefs.getLeftHeightDp(this),
+                Prefs.KEY_LEFT_WIDTH, Prefs.KEY_LEFT_HEIGHT,
+                Prefs.getLeftLabel(this), Prefs.KEY_LEFT_PKG, Prefs.KEY_LEFT_LABEL,
+                d
+        ));
+
+        // Карточка 4: Правая нижняя зона
+        root.addView(makeCornerZoneCard(
+                "Правая нижняя зона (оранжевая)",
+                Prefs.isRightEnabled(this), Prefs.KEY_RIGHT_ENABLED,
+                Prefs.getRightWidthDp(this), Prefs.getRightHeightDp(this),
+                Prefs.KEY_RIGHT_WIDTH, Prefs.KEY_RIGHT_HEIGHT,
+                Prefs.getRightLabel(this), Prefs.KEY_RIGHT_PKG, Prefs.KEY_RIGHT_LABEL,
+                d
+        ));
 
         TextView note = new TextView(this);
         note.setTextSize(12.5f);
@@ -142,6 +132,111 @@ public class MainActivity extends AppCompatActivity {
         root.addView(note);
 
         setContentView(scroll);
+    }
+
+    private LinearLayout makeCornerZoneCard(
+            String title, boolean enabled, String keyEnabled,
+            int curW, int curH, String keyW, String keyH,
+            String curAppLabel, String keyPkg, String keyLabel, float d
+    ) {
+        LinearLayout card = makeCard(d);
+        card.addView(makeSectionTitle(title, d));
+        card.addView(makeCheck("Включить удержание в этом углу", enabled, (b) -> saveBool(keyEnabled, b), d));
+
+        Button btnPick = new Button(this);
+        btnPick.setAllCaps(false);
+        btnPick.setTextColor(TEXT_PRIMARY);
+        btnPick.setTextSize(14);
+        btnPick.setText(curAppLabel.isEmpty() ? "Выбрать приложение..." : "Приложение: " + curAppLabel);
+        btnPick.setBackground(makeRoundedBg(Color.parseColor("#263348"), 16 * d, (int) (1 * d), STROKE_CYAN));
+        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                (int) (44 * d)
+        );
+        lp.topMargin = (int) (6 * d);
+        lp.bottomMargin = (int) (10 * d);
+        btnPick.setLayoutParams(lp);
+        btnPick.setOnClickListener(v -> showAppPickerDialog((pkg, label) -> {
+            SharedPreferences.Editor ed = Prefs.get(this).edit();
+            ed.putString(keyPkg, pkg);
+            ed.putString(keyLabel, label);
+            ed.apply();
+            btnPick.setText("Приложение: " + label);
+            notifyService();
+        }));
+        card.addView(btnPick);
+
+        addSizeSliders(card, curW, curH, 30, 140, keyW, keyH, d);
+        return card;
+    }
+
+    private void addSizeSliders(LinearLayout parent, int curW, int curH, int minW, int maxRangeW, String keyW, String keyH, float d) {
+        TextView tvWidth = makeLabel("Длина (ширина): " + curW + " dp", d);
+        parent.addView(tvWidth);
+
+        SeekBar sbWidth = makeSeekBar(maxRangeW, Math.max(0, curW - minW), d);
+        sbWidth.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                int val = minW + progress;
+                tvWidth.setText("Длина (ширина): " + val + " dp");
+                saveInt(keyW, val);
+            }
+            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
+            @Override public void onStopTrackingTouch(SeekBar seekBar) {}
+        });
+        parent.addView(sbWidth);
+
+        TextView tvHeight = makeLabel("Высота: " + curH + " dp", d);
+        tvHeight.setPadding(0, (int) (12 * d), 0, (int) (4 * d));
+        parent.addView(tvHeight);
+
+        SeekBar sbHeight = makeSeekBar(50, Math.max(0, curH - 16), d);
+        sbHeight.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                int val = 16 + progress;
+                tvHeight.setText("Высота: " + val + " dp");
+                saveInt(keyH, val);
+            }
+            @Override public void onStartTrackingTouch(SeekBar seekBar) {}
+            @Override public void onStopTrackingTouch(SeekBar seekBar) {}
+        });
+        parent.addView(sbHeight);
+    }
+
+    interface AppSelectedCallback { void onSelected(String pkg, String label); }
+
+    private static class AppEntry {
+        final String label;
+        final String pkg;
+        AppEntry(String label, String pkg) { this.label = label; this.pkg = pkg; }
+    }
+
+    private void showAppPickerDialog(AppSelectedCallback cb) {
+        PackageManager pm = getPackageManager();
+        Intent mainIntent = new Intent(Intent.ACTION_MAIN, null);
+        mainIntent.addCategory(Intent.CATEGORY_LAUNCHER);
+        List<ResolveInfo> resolved = pm.queryIntentActivities(mainIntent, 0);
+
+        List<AppEntry> apps = new ArrayList<>();
+        for (ResolveInfo info : resolved) {
+            String pkg = info.activityInfo.packageName;
+            if (pkg.equals(getPackageName())) continue;
+            CharSequence label = info.loadLabel(pm);
+            apps.add(new AppEntry(label != null ? label.toString() : pkg, pkg));
+        }
+        Collections.sort(apps, (a, b) -> a.label.compareToIgnoreCase(b.label));
+
+        String[] names = new String[apps.size()];
+        for (int i = 0; i < apps.size(); i++) names[i] = apps.get(i).label;
+
+        new AlertDialog.Builder(this)
+                .setTitle("Выберите приложение")
+                .setItems(names, (dialog, which) -> {
+                    AppEntry chosen = apps.get(which);
+                    cb.onSelected(chosen.pkg, chosen.label);
+                })
+                .setNegativeButton("Отмена", null)
+                .show();
     }
 
     private LinearLayout makeCard(float d) {
@@ -163,9 +258,7 @@ public class MainActivity extends AppCompatActivity {
         GradientDrawable bg = new GradientDrawable();
         bg.setColor(fillColor);
         bg.setCornerRadius(radius);
-        if (strokePx > 0) {
-            bg.setStroke(strokePx, strokeColor);
-        }
+        if (strokePx > 0) bg.setStroke(strokePx, strokeColor);
         return bg;
     }
 
@@ -222,16 +315,12 @@ public class MainActivity extends AppCompatActivity {
     }
 
     private void saveBool(String key, boolean val) {
-        SharedPreferences.Editor ed = Prefs.get(this).edit();
-        ed.putBoolean(key, val);
-        ed.apply();
+        Prefs.get(this).edit().putBoolean(key, val).apply();
         notifyService();
     }
 
     private void saveInt(String key, int val) {
-        SharedPreferences.Editor ed = Prefs.get(this).edit();
-        ed.putInt(key, val);
-        ed.apply();
+        Prefs.get(this).edit().putInt(key, val).apply();
         notifyService();
     }
 
