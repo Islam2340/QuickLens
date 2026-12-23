@@ -17,6 +17,11 @@ jobs:
           java-version: '17'
           distribution: 'temurin'
 
+      - name: Download Russian OCR model (tessdata_fast)
+        run: |
+          mkdir -p app/src/main/assets/tessdata
+          curl -L -f -o app/src/main/assets/tessdata/rus.traineddata https://github.com/tesseract-ocr/tessdata_fast/raw/main/rus.traineddata
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
         with:
@@ -28,5 +33,5 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
-          name: QuickLens-debug
+          name: QuickLens-v2-run-${{ github.run_number }}
           path: app/build/outputs/apk/debug/app-debug.apk
