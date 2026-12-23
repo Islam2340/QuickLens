@@ -30,6 +30,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.ImageView;
@@ -1081,6 +1082,41 @@ public class ScreenTriggerService extends AccessibilityService {
         });
     }
 
+    private boolean isMainPageScroll(AccessibilityEvent event) {
+        // 1. Игнорируем горизонтальную прокрутку (баннеры, карусели)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            int dx = Math.abs(event.getScrollDeltaX());
+            int dy = Math.abs(event.getScrollDeltaY());
+            if (dx > 0 && dy == 0) return false;
+        }
+
+        // 2. Игнорируем ViewPager / ViewFlipper / HorizontalScrollView (авто-баннеры и бегущие строки)
+        CharSequence cls = event.getClassName();
+        if (cls != null) {
+            String name = cls.toString();
+            if (name.contains("ViewPager") || name.contains("HorizontalScrollView")
+                    || name.contains("ViewFlipper") || name.contains("TextSwitcher")) {
+                return false;
+            }
+        }
+
+        // 3. Игнорируем мелкие виджеты (высота меньше 40% экрана)
+        AccessibilityNodeInfo source = event.getSource();
+        if (source != null) {
+            try {
+                Rect bounds = new Rect();
+                source.getBoundsInScreen(bounds);
+                int screenH = getResources().getDisplayMetrics().heightPixels;
+                if (bounds.height() > 0 && bounds.height() < screenH * 0.40f) {
+                    return false;
+                }
+            } finally {
+                source.recycle();
+            }
+        }
+        return true;
+    }
+
     @Override
     public void onAccessibilityEvent(AccessibilityEvent event) {
         if (!liveTranslateActive || event == null) return;
@@ -1088,7 +1124,11 @@ public class ScreenTriggerService extends AccessibilityService {
         if (pkg != null && getPackageName().equals(pkg.toString())) return;
 
         int type = event.getEventType();
-        if (type == AccessibilityEvent.TYPE_VIEW_SCROLLED || type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+        if (type == AccessibilityEvent.TYPE_VIEW_SCROLLED) {
+            if (!isMainPageScroll(event)) return;
+            if (liveTranslationView != null) liveTranslationView.clearBlocks();
+            scheduleLiveTranslateCapture(LIVE_DEBOUNCE_MS);
+        } else if (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             if (liveTranslationView != null) liveTranslationView.clearBlocks();
             scheduleLiveTranslateCapture(LIVE_DEBOUNCE_MS);
         }
