@@ -36,12 +36,12 @@
 
         <activity
             android:name=".OverlayActivity"
-            android:taskAffinity="com.quicklens.app.overlay"
+            android:taskAffinity=""
             android:excludeFromRecents="true"
             android:exported="false"
-            android:launchMode="singleInstance"
+            android:launchMode="singleTop"
             android:noHistory="true"
-            android:theme="@style/Theme.AppCompat.NoActionBar" />
+            android:theme="@style/Theme.QuickLens.Overlay" />
 
         <service
             android:name=".ScreenTriggerService"
