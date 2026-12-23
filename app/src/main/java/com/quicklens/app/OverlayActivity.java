@@ -4,8 +4,10 @@ import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
@@ -27,10 +29,13 @@ import com.google.mlkit.vision.text.Text;
 import com.google.mlkit.vision.text.TextRecognition;
 import com.google.mlkit.vision.text.TextRecognizer;
 import com.google.mlkit.vision.text.chinese.ChineseTextRecognizerOptions;
+import com.googlecode.tesseract.android.ResultIterator;
+import com.googlecode.tesseract.android.TessBaseAPI;
 import org.json.JSONArray;
 import java.io.BufferedReader;
 import java.io.File;
 import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
@@ -48,7 +53,8 @@ public class OverlayActivity extends AppCompatActivity {
     private TextView selectedTextPreview;
     private Button btnTranslate;
     private String currentSelectedText = "";
-    private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private final ExecutorService executor = Executors.newFixedThreadPool(2);
+    private final List<OverlayView.TextBlockItem> mlKitBlocks = new ArrayList<>();
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -92,7 +98,7 @@ public class OverlayActivity extends AppCompatActivity {
             @Override
             public void onRegionCircled(Bitmap croppedBitmap) {
                 selectedTextBar.setVisibility(View.GONE);
-                shareImageForSearch(croppedBitmap);
+                searchImageDirectly(croppedBitmap);
             }
         });
         root.addView(overlayView);
@@ -149,10 +155,17 @@ public class OverlayActivity extends AppCompatActivity {
         btnTranslate = makeActionButton("Перевести");
         btnTranslate.setOnClickListener(v -> toggleTranslation());
 
+        Button btnSettings = makeActionButton("Настройки");
+        btnSettings.setOnClickListener(v -> {
+            startActivity(new Intent(this, MainActivity.class));
+            finish();
+        });
+
         Button btnClose = makeActionButton("Закрыть");
         btnClose.setOnClickListener(v -> finish());
 
         toolbar.addView(btnTranslate);
+        toolbar.addView(btnSettings);
         toolbar.addView(btnClose);
         bottomContainer.addView(toolbar);
 
@@ -177,20 +190,94 @@ public class OverlayActivity extends AppCompatActivity {
     }
 
     private void runOcr(Bitmap bitmap) {
+        // 1. ML Kit (латиница + китайский)
         TextRecognizer recognizer = TextRecognition.getClient(
                 new ChineseTextRecognizerOptions.Builder().build());
         InputImage image = InputImage.fromBitmap(bitmap, 0);
 
         recognizer.process(image)
                 .addOnSuccessListener(result -> {
-                    List<OverlayView.TextBlockItem> items = new ArrayList<>();
-                    for (Text.TextBlock block : result.getTextBlocks()) {
-                        if (block.getBoundingBox() != null && !block.getText().trim().isEmpty()) {
-                            items.add(new OverlayView.TextBlockItem(block.getText(), block.getBoundingBox()));
+                    synchronized (mlKitBlocks) {
+                        mlKitBlocks.clear();
+                        for (Text.TextBlock block : result.getTextBlocks()) {
+                            if (block.getBoundingBox() != null && !block.getText().trim().isEmpty()) {
+                                mlKitBlocks.add(new OverlayView.TextBlockItem(block.getText(), block.getBoundingBox()));
+                            }
+                        }
+                        overlayView.setTextBlocks(new ArrayList<>(mlKitBlocks));
+                    }
+                    // 2. Tesseract (кириллица) поверх/в дополнение
+                    runCyrillicOcr(bitmap);
+                });
+    }
+
+    private void runCyrillicOcr(Bitmap bitmap) {
+        executor.execute(() -> {
+            try {
+                File tessDir = new File(getFilesDir(), "tessdata");
+                if (!tessDir.exists()) tessDir.mkdirs();
+                File trainedData = new File(tessDir, "rus.traineddata");
+                if (!trainedData.exists()) {
+                    try (InputStream in = getAssets().open("tessdata/rus.traineddata");
+                         FileOutputStream out = new FileOutputStream(trainedData)) {
+                        byte[] buf = new byte[8192];
+                        int len;
+                        while ((len = in.read(buf)) > 0) out.write(buf, 0, len);
+                    }
+                }
+
+                TessBaseAPI tess = new TessBaseAPI();
+                if (!tess.init(getFilesDir().getAbsolutePath(), "rus")) {
+                    tess.recycle();
+                    return;
+                }
+                tess.setImage(bitmap);
+                tess.getUTF8Text();
+
+                List<OverlayView.TextBlockItem> rusBlocks = new ArrayList<>();
+                ResultIterator it = tess.getResultIterator();
+                if (it != null) {
+                    it.begin();
+                    do {
+                        String line = it.getUTF8Text(TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE);
+                        Rect rect = it.getBoundingRect(TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE);
+                        if (line != null && rect != null) {
+                            String trimmed = line.trim();
+                            if (!trimmed.isEmpty() && containsCyrillic(trimmed)) {
+                                rusBlocks.add(new OverlayView.TextBlockItem(trimmed, rect));
+                            }
+                        }
+                    } while (it.next(TessBaseAPI.PageIteratorLevel.RIL_TEXTLINE));
+                    it.delete();
+                }
+                tess.recycle();
+
+                if (!rusBlocks.isEmpty()) {
+                    List<OverlayView.TextBlockItem> merged = new ArrayList<>(rusBlocks);
+                    synchronized (mlKitBlocks) {
+                        for (OverlayView.TextBlockItem ml : mlKitBlocks) {
+                            boolean overlapsRus = false;
+                            for (OverlayView.TextBlockItem ru : rusBlocks) {
+                                if (Rect.intersects(ml.bitmapRect, ru.bitmapRect)) {
+                                    overlapsRus = true;
+                                    break;
+                                }
+                            }
+                            if (!overlapsRus) merged.add(ml);
                         }
                     }
-                    overlayView.setTextBlocks(items);
-                });
+                    runOnUiThread(() -> overlayView.setTextBlocks(merged));
+                }
+            } catch (Exception ignored) {}
+        });
+    }
+
+    private boolean containsCyrillic(String s) {
+        for (int i = 0; i < s.length(); i++) {
+            char c = s.charAt(i);
+            if ((c >= 'А' && c <= 'я') || c == 'Ё' || c == 'ё') return true;
+        }
+        return false;
     }
 
     private void toggleTranslation() {
@@ -266,18 +353,40 @@ public class OverlayActivity extends AppCompatActivity {
         } catch (Exception ignored) {}
     }
 
-    private void shareImageForSearch(Bitmap cropped) {
+    private void searchImageDirectly(Bitmap cropped) {
         try {
             File file = new File(getCacheDir(), "crop.jpg");
             try (FileOutputStream fos = new FileOutputStream(file)) {
                 cropped.compress(Bitmap.CompressFormat.JPEG, 92, fos);
             }
             Uri uri = FileProvider.getUriForFile(this, getPackageName() + ".provider", file);
-            Intent intent = new Intent(Intent.ACTION_SEND);
-            intent.setType("image/jpeg");
-            intent.putExtra(Intent.EXTRA_STREAM, uri);
-            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-            startActivity(Intent.createChooser(intent, "Найти по фото (Google Объектив / Яндекс)"));
+
+            String[] lensPackages = {
+                "com.google.ar.lens",
+                "com.google.android.googlequicksearchbox"
+            };
+
+            PackageManager pm = getPackageManager();
+            for (String pkg : lensPackages) {
+                Intent direct = new Intent(Intent.ACTION_SEND);
+                direct.setType("image/jpeg");
+                direct.putExtra(Intent.EXTRA_STREAM, uri);
+                direct.setPackage(pkg);
+                direct.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                if (direct.resolveActivity(pm) != null) {
+                    grantUriPermission(pkg, uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    startActivity(direct);
+                    finish();
+                    return;
+                }
+            }
+
+            // Запасной вариант, если Google Lens / Google не установлены
+            Intent fallback = new Intent(Intent.ACTION_SEND);
+            fallback.setType("image/jpeg");
+            fallback.putExtra(Intent.EXTRA_STREAM, uri);
+            fallback.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            startActivity(Intent.createChooser(fallback, "Найти по фото"));
             finish();
         } catch (Exception e) {
             Toast.makeText(this, "Ошибка отправки фото", Toast.LENGTH_SHORT).show();
